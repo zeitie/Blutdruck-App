@@ -26,6 +26,23 @@ Beim ersten Start wird das Zertifikat generiert; der SHA-256-Fingerprint steht
 in den Logs (`docker compose logs blutdruck-app`). Die Browser-Zertifikatsausnahme
 muss einmalig bestätigt werden.
 
+## REST-API (Phase 2: Personen & Medikamente)
+
+Alle Endpunkte liefern/erwarten JSON. Fehler: `{"error": "..."}` mit 400 (Validierung), 404 (nicht gefunden), 409 (max. 5 Personen erreicht).
+
+| Methode | Pfad | Beschreibung |
+|---|---|---|
+| GET | `/api/persons` | alle Personen (max. 5 insgesamt) |
+| POST | `/api/persons` | Person anlegen (`nachname`, `vorname` Pflicht; `geburtsjahr`, Hausarzt-Felder, `rezept_email_vorlage`, `bluetooth_device_id`, `aktiv` optional) |
+| GET | `/api/persons/<id>` | Person lesen |
+| PUT | `/api/persons/<id>` | Person aktualisieren ( partielle Felder) |
+| DELETE | `/api/persons/<id>` | Person löschen (kaskadiert Medikamente, Messungen, Erinnerungen) |
+| GET | `/api/persons/<id>/medications` | Medikamentenliste einer Person |
+| POST | `/api/persons/<id>/medications` | Medikament anlegen (`name` Pflicht; `einheit`, `verordnung`, `bestand`, `bestand_melde_schwelle`, `aktiv` optional) |
+| GET | `/api/medications/<id>` | Medikament lesen |
+| PUT | `/api/medications/<id>` | Medikament aktualisieren (partielle Felder) |
+| DELETE | `/api/medications/<id>` | Medikament löschen |
+
 ## Entwicklung / Tests lokal
 
 ```bash

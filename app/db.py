@@ -13,11 +13,23 @@ def get_connection(database):
     return conn
 
 
+def _migrate(conn):
+    columns = [row[1] for row in conn.execute("PRAGMA table_info(measurements)")]
+    if "created_at" not in columns:
+        conn.execute(
+            "ALTER TABLE measurements ADD COLUMN created_at TEXT NOT NULL DEFAULT ''"
+        )
+        conn.execute(
+            "UPDATE measurements SET created_at = zeitpunkt WHERE created_at = ''"
+        )
+
+
 def init_db(database):
     Path(database).parent.mkdir(parents=True, exist_ok=True)
     conn = get_connection(database)
     try:
         conn.executescript(SCHEMA_PATH.read_text(encoding="utf-8"))
+        _migrate(conn)
         conn.commit()
     finally:
         conn.close()

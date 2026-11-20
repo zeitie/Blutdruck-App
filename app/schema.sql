@@ -31,7 +31,8 @@ CREATE TABLE IF NOT EXISTS measurements (
     dia INTEGER NOT NULL,
     puls INTEGER,
     beschwerden TEXT,
-    aktiv INTEGER NOT NULL DEFAULT 1
+    aktiv INTEGER NOT NULL DEFAULT 1,
+    created_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
 
 CREATE TABLE IF NOT EXISTS intakes (

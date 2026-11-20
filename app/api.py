@@ -1,4 +1,4 @@
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 
 from flask import Blueprint, jsonify, request
 
@@ -37,9 +37,68 @@ MEDICATION_FIELDS = (
     "aktiv",
 )
 
+MEASUREMENT_FIELDS = ("sys", "dia", "puls", "beschwerden", "zeitpunkt", "aktiv")
 
-def _error(message, status):
-    return jsonify({"error": message}), status
+INTAKE_FIELDS = ("medikament", "anzahl", "typ")
+
+
+def _utcnow():
+    return datetime.now(timezone.utc).replace(tzinfo=None)
+
+
+def _parse_iso(value):
+    if not isinstance(value, str):
+        raise ValueError("Datum muss ein Text sein.")
+    text = value.strip()
+    if text.endswith(("Z", "z")):
+        text = text[:-1] + "+00:00"
+    parsed = datetime.fromisoformat(text)
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=timezone.utc)
+    return parsed.astimezone(timezone.utc)
+
+
+def _to_db_time(dt):
+    return dt.astimezone(timezone.utc).replace(tzinfo=None).strftime(DB_TIME_FORMAT)
+
+
+def _iso_z(db_str):
+    dt = datetime.strptime(db_str, DB_TIME_FORMAT).replace(tzinfo=timezone.utc)
+    return dt.strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def _created_at(row):
+    return datetime.strptime(row["created_at"], DB_TIME_FORMAT)
+
+
+def _measurement_dict(row):
+    result = dict(row)
+    until = _created_at(row) + EDIT_WINDOW
+    result["zeitpunkt"] = _iso_z(result["zeitpunkt"])
+    result["created_at"] = _iso_z(result["created_at"])
+    result["editable_until"] = until.strftime("%Y-%m-%dT%H:%M:%SZ")
+    result["editable"] = _utcnow() <= until
+    return result
+
+
+def _require_editable(measurement_row):
+    until = _created_at(measurement_row) + EDIT_WINDOW
+    if _utcnow() > until:
+        return _error(
+            "Messwert kann nur innerhalb von 24 Stunden bearbeitet werden.",
+            403,
+            editable_until=until.strftime("%Y-%m-%dT%H:%M:%SZ"),
+        )
+    return None
+
+
+EDIT_WINDOW = timedelta(hours=24)
+FUTURE_TOLERANCE = timedelta(minutes=5)
+DB_TIME_FORMAT = "%Y-%m-%d %H:%M:%S"
+
+
+def _error(message, status, **extra):
+    return jsonify({"error": message, **extra}), status
 
 
 def _person_exists(person_id):
@@ -303,4 +362,241 @@ def delete_medication(medication_id):
     if not _medication_exists(medication_id):
         return _error("Medikament nicht gefunden.", 404)
     _delete("medications", medication_id)
+    return "", 204
+
+
+def _validate_measurement_payload(data, partial=False, existing=None):
+    if not isinstance(data, dict):
+        return None, "JSON-Objekt erwartet."
+    unknown = set(data) - set(MEASUREMENT_FIELDS)
+    if unknown:
+        return None, "Unbekannte Felder: " + ", ".join(sorted(unknown))
+    cleaned = {}
+    for key in ("sys", "dia"):
+        if key in data:
+            value = data[key]
+            if not isinstance(value, int) or isinstance(value, bool):
+                return None, f"{key} muss eine ganze Zahl sein."
+            cleaned[key] = value
+        elif not partial:
+            return None, f"{key} ist erforderlich."
+    for key, low, high in (("sys", 40, 300), ("dia", 25, 200)):
+        if key in cleaned and not low <= cleaned[key] <= high:
+            return None, f"{key} muss zwischen {low} und {high} liegen."
+    if "puls" in data and data["puls"] is not None:
+        value = data["puls"]
+        if (
+            not isinstance(value, int)
+            or isinstance(value, bool)
+            or not 20 <= value <= 250
+        ):
+            return None, "puls muss eine ganze Zahl zwischen 20 und 250 sein."
+        cleaned["puls"] = value
+    merged_sys = cleaned.get("sys", existing["sys"] if existing else None)
+    merged_dia = cleaned.get("dia", existing["dia"] if existing else None)
+    if merged_sys is not None and merged_dia is not None and merged_sys <= merged_dia:
+        return None, "sys muss groesser als dia sein."
+    if "beschwerden" in data:
+        value = data["beschwerden"]
+        if value is not None and (not isinstance(value, str) or len(value) > 2000):
+            return None, "beschwerden muss ein Text mit max. 2000 Zeichen sein."
+        cleaned["beschwerden"] = value
+    if "zeitpunkt" in data and data["zeitpunkt"] is not None:
+        try:
+            parsed = _parse_iso(data["zeitpunkt"])
+        except ValueError:
+            return None, "zeitpunkt muss ein ISO-8601-Datum sein."
+        if parsed > datetime.now(timezone.utc) + FUTURE_TOLERANCE:
+            return None, "zeitpunkt darf nicht in der Zukunft liegen."
+        cleaned["zeitpunkt"] = _to_db_time(parsed)
+    if "aktiv" in data:
+        cleaned["aktiv"] = 1 if data["aktiv"] in (True, 1, "1") else 0
+    if partial and not cleaned:
+        return None, "Keine Felder zum Aktualisieren."
+    return cleaned, None
+
+
+def _validate_intake_payload(data, partial=False):
+    if not isinstance(data, dict):
+        return None, "JSON-Objekt erwartet."
+    unknown = set(data) - set(INTAKE_FIELDS)
+    if unknown:
+        return None, "Unbekannte Felder: " + ", ".join(sorted(unknown))
+    cleaned = {}
+    if "medikament" in data:
+        value = data["medikament"]
+        if not isinstance(value, str) or not value.strip():
+            return None, "medikament darf nicht leer sein."
+        cleaned["medikament"] = value.strip()
+    elif not partial:
+        return None, "medikament ist erforderlich."
+    if "anzahl" in data:
+        value = data["anzahl"]
+        if value is not None and (
+            not isinstance(value, (int, float))
+            or isinstance(value, bool)
+            or value < 0
+        ):
+            return None, "anzahl muss eine nicht-negative Zahl sein."
+        cleaned["anzahl"] = value
+    if "typ" in data:
+        value = data["typ"]
+        if value is not None and not isinstance(value, str):
+            return None, "typ muss ein Text sein."
+        cleaned["typ"] = value.strip() if isinstance(value, str) else None
+    if partial and not cleaned:
+        return None, "Keine Felder zum Aktualisieren."
+    return cleaned, None
+
+
+@api_bp.get("/persons/<int:person_id>/measurements")
+def list_measurements(person_id):
+    if not _person_exists(person_id):
+        return _error("Person nicht gefunden.", 404)
+    query = "SELECT * FROM measurements WHERE person_id=?"
+    params = [person_id]
+    for arg, op in (("from", ">="), ("to", "<=")):
+        value = request.args.get(arg)
+        if value:
+            try:
+                parsed = _to_db_time(_parse_iso(value))
+            except ValueError:
+                return _error(f"{arg} muss ein ISO-8601-Datum sein.", 400)
+            query += f" AND zeitpunkt {op} ?"
+            params.append(parsed)
+    aktiv = request.args.get("aktiv", "all")
+    if aktiv in ("0", "1"):
+        query += " AND aktiv=?"
+        params.append(int(aktiv))
+    elif aktiv != "all":
+        return _error("aktiv muss 0, 1 oder all sein.", 400)
+    query += " ORDER BY zeitpunkt DESC, id DESC"
+    rows = get_db().execute(query, params).fetchall()
+    return jsonify([_measurement_dict(row) for row in rows])
+
+
+@api_bp.post("/persons/<int:person_id>/measurements")
+def create_measurement(person_id):
+    if not _person_exists(person_id):
+        return _error("Person nicht gefunden.", 404)
+    data = request.get_json(silent=True)
+    cleaned, err = _validate_measurement_payload(data)
+    if err:
+        return _error(err, 400)
+    columns = ["person_id", "sys", "dia"]
+    values = [person_id, cleaned["sys"], cleaned["dia"]]
+    for key in ("puls", "beschwerden", "zeitpunkt", "aktiv"):
+        if key in cleaned:
+            columns.append(key)
+            values.append(cleaned[key])
+    measurement_id = _insert("measurements", columns, values)
+    return jsonify(_measurement_dict(_fetch("measurements", measurement_id))), 201
+
+
+@api_bp.get("/measurements/<int:measurement_id>")
+def get_measurement(measurement_id):
+    row = _fetch("measurements", measurement_id)
+    if row is None:
+        return _error("Messwert nicht gefunden.", 404)
+    return jsonify(_measurement_dict(row))
+
+
+@api_bp.put("/measurements/<int:measurement_id>")
+def update_measurement(measurement_id):
+    row = _fetch("measurements", measurement_id)
+    if row is None:
+        return _error("Messwert nicht gefunden.", 404)
+    not_editable = _require_editable(row)
+    if not_editable:
+        return not_editable
+    data = request.get_json(silent=True)
+    cleaned, err = _validate_measurement_payload(data, partial=True, existing=row)
+    if err:
+        return _error(err, 400)
+    _update("measurements", measurement_id, cleaned)
+    return jsonify(_measurement_dict(_fetch("measurements", measurement_id)))
+
+
+@api_bp.delete("/measurements/<int:measurement_id>")
+def delete_measurement(measurement_id):
+    row = _fetch("measurements", measurement_id)
+    if row is None:
+        return _error("Messwert nicht gefunden.", 404)
+    not_editable = _require_editable(row)
+    if not_editable:
+        return not_editable
+    _delete("measurements", measurement_id)
+    return "", 204
+
+
+@api_bp.get("/measurements/<int:measurement_id>/intakes")
+def list_intakes(measurement_id):
+    if _fetch("measurements", measurement_id) is None:
+        return _error("Messwert nicht gefunden.", 404)
+    rows = get_db().execute(
+        "SELECT * FROM intakes WHERE measurement_id=? ORDER BY id", (measurement_id,)
+    ).fetchall()
+    return jsonify([dict(row) for row in rows])
+
+
+@api_bp.post("/measurements/<int:measurement_id>/intakes")
+def create_intake(measurement_id):
+    row = _fetch("measurements", measurement_id)
+    if row is None:
+        return _error("Messwert nicht gefunden.", 404)
+    not_editable = _require_editable(row)
+    if not_editable:
+        return not_editable
+    data = request.get_json(silent=True)
+    cleaned, err = _validate_intake_payload(data)
+    if err:
+        return _error(err, 400)
+    intake_id = _insert(
+        "intakes",
+        ("measurement_id", "medikament", "anzahl", "typ"),
+        (
+            measurement_id,
+            cleaned["medikament"],
+            cleaned.get("anzahl"),
+            cleaned.get("typ"),
+        ),
+    )
+    return jsonify(dict(_fetch("intakes", intake_id))), 201
+
+
+@api_bp.get("/intakes/<int:intake_id>")
+def get_intake(intake_id):
+    row = _fetch("intakes", intake_id)
+    if row is None:
+        return _error("Einnahme nicht gefunden.", 404)
+    return jsonify(dict(row))
+
+
+@api_bp.put("/intakes/<int:intake_id>")
+def update_intake(intake_id):
+    row = _fetch("intakes", intake_id)
+    if row is None:
+        return _error("Einnahme nicht gefunden.", 404)
+    measurement = _fetch("measurements", row["measurement_id"])
+    not_editable = _require_editable(measurement)
+    if not_editable:
+        return not_editable
+    data = request.get_json(silent=True)
+    cleaned, err = _validate_intake_payload(data, partial=True)
+    if err:
+        return _error(err, 400)
+    _update("intakes", intake_id, cleaned)
+    return jsonify(dict(_fetch("intakes", intake_id)))
+
+
+@api_bp.delete("/intakes/<int:intake_id>")
+def delete_intake(intake_id):
+    row = _fetch("intakes", intake_id)
+    if row is None:
+        return _error("Einnahme nicht gefunden.", 404)
+    measurement = _fetch("measurements", row["measurement_id"])
+    not_editable = _require_editable(measurement)
+    if not_editable:
+        return not_editable
+    _delete("intakes", intake_id)
     return "", 204
