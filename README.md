@@ -43,6 +43,23 @@ Alle Endpunkte liefern/erwarten JSON. Fehler: `{"error": "..."}` mit 400 (Validi
 | PUT | `/api/medications/<id>` | Medikament aktualisieren (partielle Felder) |
 | DELETE | `/api/medications/<id>` | Medikament löschen |
 
+### Messwerte & Tabletteneinnahmen (Phase 3)
+
+Zeiten werden als ISO-8601 (UTC, `Z`) geliefert; `zeitpunkt` bei POST optional (Default: jetzt), max. 5 min Zukunft erlaubt. Jede Messwert-Antwort enthält `editable` und `editable_until` (`created_at` + 24 h).
+
+**24-Stunden-Regel:** PUT/DELETE/Deaktivieren (`aktiv`) eines Messwerts sowie alle Intakes-Endpunkte sind nur innerhalb von 24 h nach Erfassung möglich, danach `403` mit `editable_until`. Serverseitig gegen die Container-Uhr geprüft.
+
+| Methode | Pfad | Beschreibung |
+|---|---|---|
+| GET | `/api/persons/<id>/measurements?from=&to=&aktiv=` | Messwerte einer Person (`aktiv`: `0`/`1`/`all`, Default `all`) |
+| POST | `/api/persons/<id>/measurements` | Messwert anlegen (`sys` 40–300, `dia` 25–200, `sys > dia` Pflicht; `puls` 20–250, `beschwerden`, `zeitpunkt` optional) |
+| GET | `/api/measurements/<id>` | Messwert lesen |
+| PUT | `/api/measurements/<id>` | Messwert ändern oder `{"aktiv": 0/1}` deaktivieren/reaktivieren – nur ≤ 24 h |
+| DELETE | `/api/measurements/<id>` | Messwert löschen (kaskadiert Intakes) – nur ≤ 24 h |
+| GET/POST | `/api/measurements/<id>/intakes` | Tabletteneinnahmen (`medikament` Pflicht, `anzahl` ≥ 0, `typ` optional); POST nur ≤ 24 h |
+| GET | `/api/intakes/<id>` | Einnahme lesen |
+| PUT/DELETE | `/api/intakes/<id>` | Einnahme ändern/löschen – nur ≤ 24 h des Messwerts |
+
 ## Entwicklung / Tests lokal
 
 ```bash
