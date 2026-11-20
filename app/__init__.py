@@ -1,0 +1,22 @@
+import os
+
+from flask import Flask
+
+from .db import close_db, init_db
+
+
+def create_app(config_override=None):
+    app = Flask(__name__)
+    app.config["DATABASE"] = os.environ.get(
+        "BLUTDRUCK_DB_PATH", "/app/data/blutdruck.db"
+    )
+    if config_override:
+        app.config.update(config_override)
+
+    init_db(app.config["DATABASE"])
+    app.teardown_appcontext(close_db)
+
+    from .routes import bp
+
+    app.register_blueprint(bp)
+    return app

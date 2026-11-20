@@ -1,0 +1,15 @@
+services:
+  blutdruck-app:
+    build: .
+    container_name: blutdruck-app
+    restart: unless-stopped
+    ports:
+      - "443:443"
+    environment:
+      BLUTDRUCK_DB_PATH: /app/data/blutdruck.db
+      BLUTDRUCK_CERT_DIR: /app/certs
+      BLUTDRUCK_CERT_CN: blutdruck-app.local
+      GUNICORN_WORKERS: "2"
+    volumes:
+      - ./data:/app/data
+      - ./certs:/app/certs
