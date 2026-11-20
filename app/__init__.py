@@ -16,7 +16,9 @@ def create_app(config_override=None):
     init_db(app.config["DATABASE"])
     app.teardown_appcontext(close_db)
 
+    from .api import api_bp
     from .routes import bp
 
     app.register_blueprint(bp)
+    app.register_blueprint(api_bp)
     return app
