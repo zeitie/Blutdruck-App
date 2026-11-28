@@ -449,10 +449,7 @@ def _validate_intake_payload(data, partial=False):
     return cleaned, None
 
 
-@api_bp.get("/persons/<int:person_id>/measurements")
-def list_measurements(person_id):
-    if not _person_exists(person_id):
-        return _error("Person nicht gefunden.", 404)
+def _measurement_query(person_id, order="DESC"):
     query = "SELECT * FROM measurements WHERE person_id=?"
     params = [person_id]
     for arg, op in (("from", ">="), ("to", "<=")):
@@ -461,7 +458,7 @@ def list_measurements(person_id):
             try:
                 parsed = _to_db_time(_parse_iso(value))
             except ValueError:
-                return _error(f"{arg} muss ein ISO-8601-Datum sein.", 400)
+                return None, None, _error(f"{arg} muss ein ISO-8601-Datum sein.", 400)
             query += f" AND zeitpunkt {op} ?"
             params.append(parsed)
     aktiv = request.args.get("aktiv", "all")
@@ -469,8 +466,18 @@ def list_measurements(person_id):
         query += " AND aktiv=?"
         params.append(int(aktiv))
     elif aktiv != "all":
-        return _error("aktiv muss 0, 1 oder all sein.", 400)
-    query += " ORDER BY zeitpunkt DESC, id DESC"
+        return None, None, _error("aktiv muss 0, 1 oder all sein.", 400)
+    query += f" ORDER BY zeitpunkt {order}, id {order}"
+    return query, params, None
+
+
+@api_bp.get("/persons/<int:person_id>/measurements")
+def list_measurements(person_id):
+    if not _person_exists(person_id):
+        return _error("Person nicht gefunden.", 404)
+    query, params, err = _measurement_query(person_id)
+    if err:
+        return err
     rows = get_db().execute(query, params).fetchall()
     return jsonify([_measurement_dict(row) for row in rows])
 

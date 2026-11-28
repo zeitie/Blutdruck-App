@@ -60,6 +60,29 @@ Zeiten werden als ISO-8601 (UTC, `Z`) geliefert; `zeitpunkt` bei POST optional (
 | GET | `/api/intakes/<id>` | Einnahme lesen |
 | PUT/DELETE | `/api/intakes/<id>` | Einnahme ändern/löschen – nur ≤ 24 h des Messwerts |
 
+### Excel-Import und -Export (Phase 5)
+
+Excel-Vorlage zur manuellen Erfassung der Blutdruckdaten (Arbeitsblatt `Messwerte` mit
+Kopfzeile `zeitpunkt, sys, dia, puls, beschwerden, medikament, anzahl, typ, aktiv` plus
+Arbeitsblatt `Anleitung`):
+
+- Download im Repository: [downloads/blutdruck-vorlage.xlsx](downloads/blutdruck-vorlage.xlsx)
+  (auf GitHub öffnet die Datei die Download-Ansicht)
+- Download aus der laufenden App: `GET /downloads/blutdruck-vorlage.xlsx`
+- Neu erzeugen (nach Änderungen am Format): `python scripts/make_template.py`
+
+Import-Regeln: eine Zeile pro Messwert; `sys`/`dia` Pflicht (40–300 / 25–200, `sys > dia`),
+`zeitpunkt` optional als ISO-8601 (leer = Importzeitpunkt, max. 5 min Zukunft; Excel-Datumszellen
+gelten als UTC). Eine Zeile mit leerem `sys`/`dia` und Angabe bei `medikament` hängt eine
+Tabletteneinnahme an den vorherigen Messwert der Datei. Ungültige Zeilen werden mit Zeilennummer
+im Feld `skipped` gemeldet und nicht importiert.
+
+| Methode | Pfad | Beschreibung |
+|---|---|---|
+| GET | `/downloads/blutdruck-vorlage.xlsx` | Excel-Vorlage für die Dateneingabe |
+| GET | `/api/persons/<id>/measurements/export.xlsx?from=&to=&aktiv=` | Messwerte als Excel-Datei (gleiche Filter wie die Liste; eine Zeile pro Messwert, Einnahmen als Folgezeilen mit leerem `sys`/`dia`) |
+| POST | `/api/persons/<id>/measurements/import` | Excel-Datei im Multipart-Feld `file`; Antwort 201: `{"imported", "intakes", "skipped": [{"row", "error"}]}` |
+
 ## Entwicklung / Tests lokal
 
 ```bash
