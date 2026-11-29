@@ -60,7 +60,7 @@ def import_measurements(person_id):
         if measurement is not None:
             columns = ["person_id", "sys", "dia"]
             values = [person_id, measurement["sys"], measurement["dia"]]
-            for key in ("puls", "beschwerden", "zeitpunkt", "aktiv"):
+            for key in ("puls", "beschwerden", "zeitpunkt", "aktiv", "nv"):
                 if key in measurement:
                     columns.append(key)
                     values.append(measurement[key])

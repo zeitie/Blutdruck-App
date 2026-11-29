@@ -51,8 +51,8 @@ Zeiten werden als ISO-8601 (UTC, `Z`) geliefert; `zeitpunkt` bei POST optional (
 
 | Methode | Pfad | Beschreibung |
 |---|---|---|
-| GET | `/api/persons/<id>/measurements?from=&to=&aktiv=` | Messwerte einer Person (`aktiv`: `0`/`1`/`all`, Default `all`) |
-| POST | `/api/persons/<id>/measurements` | Messwert anlegen (`sys` 40–300, `dia` 25–200, `sys > dia` Pflicht; `puls` 20–250, `beschwerden`, `zeitpunkt` optional) |
+| GET | `/api/persons/<id>/measurements?from=&to=&aktiv=&nv=` | Messwerte einer Person (`aktiv`/`nv`: `0`/`1`/`all`, Default `all`) |
+| POST | `/api/persons/<id>/measurements` | Messwert anlegen (`sys` 40–300, `dia` 25–200, `sys > dia` Pflicht; `puls` 20–250, `beschwerden`, `zeitpunkt`, `nv` optional) |
 | GET | `/api/measurements/<id>` | Messwert lesen |
 | PUT | `/api/measurements/<id>` | Messwert ändern oder `{"aktiv": 0/1}` deaktivieren/reaktivieren – nur ≤ 24 h |
 | DELETE | `/api/measurements/<id>` | Messwert löschen (kaskadiert Intakes) – nur ≤ 24 h |
@@ -63,7 +63,7 @@ Zeiten werden als ISO-8601 (UTC, `Z`) geliefert; `zeitpunkt` bei POST optional (
 ### Excel-Import und -Export (Phase 5)
 
 Excel-Vorlage zur manuellen Erfassung der Blutdruckdaten (Arbeitsblatt `Messwerte` mit
-Kopfzeile `zeitpunkt, sys, dia, puls, beschwerden, medikament, anzahl, typ, aktiv` plus
+Kopfzeile `datum, zeit, sys, dia, puls, beschwerden, medikament, anzahl, typ, aktiv, nv` plus
 Arbeitsblatt `Anleitung`):
 
 - Download im Repository: [downloads/blutdruck-vorlage.xlsx](downloads/blutdruck-vorlage.xlsx)
@@ -71,16 +71,21 @@ Arbeitsblatt `Anleitung`):
 - Download aus der laufenden App: `GET /downloads/blutdruck-vorlage.xlsx`
 - Neu erzeugen (nach Änderungen am Format): `python scripts/make_template.py`
 
-Import-Regeln: eine Zeile pro Messwert; `sys`/`dia` Pflicht (40–300 / 25–200, `sys > dia`),
-`zeitpunkt` optional als ISO-8601 (leer = Importzeitpunkt, max. 5 min Zukunft; Excel-Datumszellen
-gelten als UTC). Eine Zeile mit leerem `sys`/`dia` und Angabe bei `medikament` hängt eine
+Import-Regeln: eine Zeile pro Messwert; `sys`/`dia` Pflicht (40–300 / 25–200, `sys > dia`).
+`datum` (JJJJ-MM-TT) und `zeit` (SS:MM[:SS]) getrennt eingeben; beide leer = Importzeitpunkt,
+max. 5 min Zukunft erlaubt, Angaben ohne Zeitzone gelten als UTC (ältere Dateien mit der Spalte
+`zeitpunkt` als ISO-8601-Text werden weiterhin importiert). Die letzte Spalte `nv` mit `x`, `X`
+oder `1` markiert den Messwert als „nicht verwenden“: er wird importiert, taucht aber nicht in
+Statistiken und Diagrammen auf (`nv=0` in der Auswertung, Filter `nv=0/1/all` an Liste und
+Export). Eine Zeile mit leerem `sys`/`dia` und Angabe bei `medikament` hängt eine
 Tabletteneinnahme an den vorherigen Messwert der Datei. Ungültige Zeilen werden mit Zeilennummer
-im Feld `skipped` gemeldet und nicht importiert.
+im Feld `skipped` gemeldet und nicht importiert. Beim Export werden `datum`/`zeit` als eigene
+Spalten und `nv` als `X` geschrieben.
 
 | Methode | Pfad | Beschreibung |
 |---|---|---|
 | GET | `/downloads/blutdruck-vorlage.xlsx` | Excel-Vorlage für die Dateneingabe |
-| GET | `/api/persons/<id>/measurements/export.xlsx?from=&to=&aktiv=` | Messwerte als Excel-Datei (gleiche Filter wie die Liste; eine Zeile pro Messwert, Einnahmen als Folgezeilen mit leerem `sys`/`dia`) |
+| GET | `/api/persons/<id>/measurements/export.xlsx?from=&to=&aktiv=&nv=` | Messwerte als Excel-Datei (gleiche Filter wie die Liste; eine Zeile pro Messwert, Einnahmen als Folgezeilen mit leerem `sys`/`dia`, `nv`-Messwerte mit Flag `X`) |
 | POST | `/api/persons/<id>/measurements/import` | Excel-Datei im Multipart-Feld `file`; Antwort 201: `{"imported", "intakes", "skipped": [{"row", "error"}]}` |
 
 ## Entwicklung / Tests lokal

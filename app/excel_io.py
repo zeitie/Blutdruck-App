@@ -1,16 +1,24 @@
 import io
-from datetime import datetime, timezone
+from datetime import date, datetime, time, timezone
 
 from openpyxl import Workbook, load_workbook
 
-from .api import FUTURE_TOLERANCE, _iso_z, _parse_iso, _to_db_time, _utcnow
+from .api import (
+    DB_TIME_FORMAT,
+    FUTURE_TOLERANCE,
+    _iso_z,
+    _parse_iso,
+    _to_db_time,
+    _utcnow,
+)
 
 XLSX_MIME = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 SHEET_MESSWERTE = "Messwerte"
 TEMPLATE_FILENAME = "blutdruck-vorlage.xlsx"
 
 HEADERS = (
-    "zeitpunkt",
+    "datum",
+    "zeit",
     "sys",
     "dia",
     "puls",
@@ -19,15 +27,21 @@ HEADERS = (
     "anzahl",
     "typ",
     "aktiv",
+    "nv",
 )
+LEGACY_HEADERS = ("zeitpunkt",)
+KNOWN_HEADERS = HEADERS + LEGACY_HEADERS
 
 ANLEITUNG = [
     ["Blutdruck-App - Excel-Vorlage fuer die Messwert-Erfassung"],
     [""],
     ["Arbeitsblatt 'Messwerte', eine Zeile pro Messung:"],
-    ["  zeitpunkt    Messzeitpunkt als ISO-8601-Text, z.B. 2026-11-20T08:30:00+01:00 oder 2026-11-20 08:30 (UTC)."],
-    ["               Leer lassen = Zeitpunkt des Imports. Darf hoechstens 5 Minuten in der Zukunft liegen."],
-    ["               Excel-Datumszellen werden als UTC interpretiert."],
+    ["  datum        Datum der Messung als Excel-Datum oder Text JJJJ-MM-TT (z.B. 2026-11-20)."],
+    ["  zeit         Uhrzeit als Excel-Uhrzeit oder Text SS:MM[:SS] (z.B. 08:30). Leer = 00:00."],
+    ["               Datum und Uhrzeit ohne Zeitzone gelten als UTC. Sind beide Spalten leer,"],
+    ["               wird der Zeitpunkt des Imports verwendet (max. 5 Minuten Zukunft erlaubt)."],
+    ["               (Aeltere Dateien mit der Spalte 'zeitpunkt' als ISO-8601-Text werden"],
+    ["               weiterhin importiert.)"],
     ["  sys          oberer Blutdruck in mmHg, ganze Zahl 40-300 (Pflicht)."],
     ["  dia          unterer Blutdruck in mmHg, ganze Zahl 25-200 (Pflicht). sys muss groesser als dia sein."],
     ["  puls         Puls in Schlaegen/min, ganze Zahl 20-250 (optional)."],
@@ -38,6 +52,8 @@ ANLEITUNG = [
     ["  anzahl       Anzahl der Einnahmen, nicht-negative Zahl (optional)."],
     ["  typ          Art der Einnahme, z.B. Tablette (optional)."],
     ["  aktiv        1 = aktiv, 0 = deaktiviert (optional, Standard 1)."],
+    ["  nv           'x', 'X' oder 1 = nicht verwenden: der Messwert wird importiert, aber in"],
+    ["               Statistiken und Diagrammen nicht beruecksichtigt. Leer = verwenden."],
     [""],
     ["Die Beispielzeilen in diesem Arbeitsblatt vor dem Import bitte loeschen."],
     [""],
@@ -45,8 +61,9 @@ ANLEITUNG = [
 ]
 
 EXAMPLE_ROWS = [
-    ["2026-11-20T08:30:00+01:00", 128, 82, 64, "leichtes Flimmern", "Ramipril 5 mg", 1, "Tablette", 1],
-    [None, None, None, None, None, "Metoprolol 47,5 mg", 0.5, "Tablette", None],
+    [date(2026, 11, 20), time(8, 30), 128, 82, 64, "leichtes Flimmern", "Ramipril 5 mg", 1, "Tablette", 1, None],
+    [None, None, None, None, None, None, "Metoprolol 47,5 mg", 0.5, "Tablette", None, None],
+    [date(2026, 11, 19), time(7, 45), 135, 85, None, "Messfehler?", None, None, None, 1, "x"],
 ]
 
 
@@ -66,6 +83,11 @@ def _add_anleitung(wb):
         ws.append(row)
 
 
+def _set_datetime_formats(ws, row_number):
+    ws.cell(row_number, 1).number_format = "YYYY-MM-DD"
+    ws.cell(row_number, 2).number_format = "HH:MM:SS"
+
+
 def build_template_bytes():
     wb = Workbook()
     ws = wb.active
@@ -73,6 +95,7 @@ def build_template_bytes():
     ws.append(list(HEADERS))
     for row in EXAMPLE_ROWS:
         ws.append(row)
+        _set_datetime_formats(ws, ws.max_row)
     _add_anleitung(wb)
     return _to_bytes(wb)
 
@@ -91,9 +114,11 @@ def build_measurements_bytes(person, measurement_rows, intake_rows):
     for row in intake_rows:
         intakes_by_measurement.setdefault(row["measurement_id"], []).append(row)
     for row in measurement_rows:
+        dt = datetime.strptime(row["zeitpunkt"], DB_TIME_FORMAT)
         ws.append(
             [
-                _iso_z(row["zeitpunkt"]),
+                dt.date(),
+                dt.time(),
                 row["sys"],
                 row["dia"],
                 row["puls"],
@@ -102,11 +127,14 @@ def build_measurements_bytes(person, measurement_rows, intake_rows):
                 None,
                 None,
                 row["aktiv"],
+                "X" if row["nv"] else None,
             ]
         )
+        _set_datetime_formats(ws, ws.max_row)
         for intake in intakes_by_measurement.get(row["id"], []):
             ws.append(
                 [
+                    None,
                     None,
                     None,
                     None,
@@ -116,6 +144,7 @@ def build_measurements_bytes(person, measurement_rows, intake_rows):
                     intake["anzahl"],
                     intake["typ"],
                     None,
+                    None,
                 ]
             )
     info = wb.create_sheet("Info")
@@ -123,6 +152,10 @@ def build_measurements_bytes(person, measurement_rows, intake_rows):
     info.append(["Erstellt am (UTC)", _iso_z(_utcnow().strftime("%Y-%m-%d %H:%M:%S"))])
     info.append(["Anzahl Messwerte", len(measurement_rows)])
     return _to_bytes(wb)
+
+
+def _is_empty(value):
+    return value is None or (isinstance(value, str) and not value.strip())
 
 
 def _as_int(value):
@@ -153,23 +186,54 @@ def _as_text(value):
     return None
 
 
-def _parse_cell_time(value):
-    if value is None or (isinstance(value, str) and not value.strip()):
+def _parse_date_cell(value):
+    if _is_empty(value):
         return None
     if isinstance(value, datetime):
-        dt = value if value.tzinfo else value.replace(tzinfo=timezone.utc)
-        return dt.astimezone(timezone.utc)
+        return value.date()
+    if isinstance(value, date):
+        return value
     if isinstance(value, str):
-        return _parse_iso(value)
-    raise ValueError("zeitpunkt muss ein ISO-8601-Text oder ein Datum sein.")
+        return date.fromisoformat(value.strip())
+    raise ValueError("datum muss ein Datum oder Text im Format JJJJ-MM-TT sein.")
+
+
+def _parse_time_cell(value):
+    if _is_empty(value):
+        return None
+    if isinstance(value, datetime):
+        return value.time().replace(tzinfo=None)
+    if isinstance(value, time):
+        return value.replace(tzinfo=None)
+    if isinstance(value, str):
+        return time.fromisoformat(value.strip())
+    raise ValueError("zeit muss eine Uhrzeit oder Text im Format SS:MM[:SS] sein.")
+
+
+def _parse_nv(value):
+    if _is_empty(value):
+        return 0
+    if isinstance(value, bool):
+        return 1 if value else 0
+    if isinstance(value, (int, float)):
+        if value in (0, 1):
+            return int(value)
+        raise ValueError("nv darf nur x, X, 0 oder 1 sein.")
+    if isinstance(value, str):
+        text = value.strip().lower()
+        if text in ("x", "1", "true"):
+            return 1
+        if text in ("0", "false"):
+            return 0
+    raise ValueError("nv darf nur x, X, 0 oder 1 sein.")
 
 
 def _parse_aktiv(value):
-    if value is None or (isinstance(value, str) and not value.strip()):
+    if _is_empty(value):
         return 1
     if isinstance(value, bool):
         return 1 if value else 0
-    if isinstance(value, (int, float)) and not isinstance(value, bool):
+    if isinstance(value, (int, float)):
         if value in (0, 1):
             return int(value)
         return None
@@ -182,24 +246,41 @@ def _parse_aktiv(value):
     return None
 
 
+def _resolve_zeitpunkt(values):
+    try:
+        datum = _parse_date_cell(values.get("datum"))
+        zeit = _parse_time_cell(values.get("zeit"))
+    except ValueError as exc:
+        return None, str(exc)
+    if datum is None and zeit is None and not _is_empty(values.get("zeitpunkt")):
+        try:
+            parsed = _parse_iso(values["zeitpunkt"])
+        except ValueError:
+            return None, "zeitpunkt muss ein ISO-8601-Datum sein."
+    elif datum is not None:
+        parsed = datetime.combine(datum, zeit or time(0, 0), tzinfo=timezone.utc)
+    elif zeit is not None:
+        return None, "datum fehlt, wenn zeit angegeben ist."
+    else:
+        return None, None
+    if parsed > datetime.now(timezone.utc) + FUTURE_TOLERANCE:
+        return None, "zeitpunkt darf nicht in der Zukunft liegen."
+    return _to_db_time(parsed), None
+
+
 def _parse_row(row_number, values):
     sys_raw = values.get("sys")
     dia_raw = values.get("dia")
     medikament = _as_text(values.get("medikament"))
-    has_sys = sys_raw is not None and not (isinstance(sys_raw, str) and not sys_raw.strip())
-    has_dia = dia_raw is not None and not (isinstance(dia_raw, str) and not dia_raw.strip())
+    has_sys = not _is_empty(sys_raw)
+    has_dia = not _is_empty(dia_raw)
 
     intake = None
-    if medikament or values.get("anzahl") is not None or values.get("typ") is not None:
+    if medikament or not _is_empty(values.get("anzahl")) or not _is_empty(values.get("typ")):
         anzahl_raw = values.get("anzahl")
         anzahl = None
-        if anzahl_raw is not None and not (
-            isinstance(anzahl_raw, str) and not anzahl_raw.strip()
-        ):
-            if (
-                isinstance(anzahl_raw, bool)
-                or not isinstance(anzahl_raw, (int, float))
-            ):
+        if not _is_empty(anzahl_raw):
+            if isinstance(anzahl_raw, bool) or not isinstance(anzahl_raw, (int, float)):
                 try:
                     anzahl = float(str(anzahl_raw).strip())
                 except ValueError:
@@ -234,8 +315,8 @@ def _parse_row(row_number, values):
         return None, "sys muss groesser als dia sein."
 
     cleaned = {"sys": sys_value, "dia": dia_value}
-    puls = _as_int(values.get("puls")) if values.get("puls") is not None else None
-    if values.get("puls") is not None and puls is None:
+    puls = None if _is_empty(values.get("puls")) else _as_int(values.get("puls"))
+    if not _is_empty(values.get("puls")) and puls is None:
         return None, "puls muss eine ganze Zahl zwischen 20 und 250 sein."
     if puls is not None and not 20 <= puls <= 250:
         return None, "puls muss eine ganze Zahl zwischen 20 und 250 sein."
@@ -248,20 +329,21 @@ def _parse_row(row_number, values):
             return None, "beschwerden darf max. 2000 Zeichen haben."
         cleaned["beschwerden"] = beschwerden_text
 
-    zeitpunkt = values.get("zeitpunkt")
-    try:
-        parsed = _parse_cell_time(zeitpunkt)
-    except ValueError:
-        return None, "zeitpunkt muss ein ISO-8601-Datum sein."
-    if parsed is not None:
-        if parsed > datetime.now(timezone.utc) + FUTURE_TOLERANCE:
-            return None, "zeitpunkt darf nicht in der Zukunft liegen."
-        cleaned["zeitpunkt"] = _to_db_time(parsed)
+    zeitpunkt, err = _resolve_zeitpunkt(values)
+    if err:
+        return None, err
+    if zeitpunkt is not None:
+        cleaned["zeitpunkt"] = zeitpunkt
 
     aktiv = _parse_aktiv(values.get("aktiv"))
     if aktiv is None:
         return None, "aktiv muss 0 oder 1 sein."
     cleaned["aktiv"] = aktiv
+
+    try:
+        cleaned["nv"] = _parse_nv(values.get("nv"))
+    except ValueError as exc:
+        return None, str(exc)
 
     return {"row": row_number, "measurement": cleaned, "intake": intake}, None
 
@@ -283,7 +365,7 @@ def parse_measurements_workbook(data):
             raise ExcelImportError("Arbeitsblatt ist leer.")
         columns = {}
         for idx, name in enumerate(header or []):
-            if isinstance(name, str) and name.strip().lower() in HEADERS:
+            if isinstance(name, str) and name.strip().lower() in KNOWN_HEADERS:
                 columns[name.strip().lower()] = idx
         if "sys" not in columns or "dia" not in columns:
             raise ExcelImportError(
@@ -296,10 +378,7 @@ def parse_measurements_workbook(data):
                 name: (row[idx] if idx < len(row) else None)
                 for name, idx in columns.items()
             }
-            if all(
-                value is None or (isinstance(value, str) and not value.strip())
-                for value in values.values()
-            ):
+            if all(_is_empty(value) for value in values.values()):
                 continue
             action, err = _parse_row(row_number, values)
             if err:

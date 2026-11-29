@@ -22,6 +22,10 @@ def _migrate(conn):
         conn.execute(
             "UPDATE measurements SET created_at = zeitpunkt WHERE created_at = ''"
         )
+    if "nv" not in columns:
+        conn.execute(
+            "ALTER TABLE measurements ADD COLUMN nv INTEGER NOT NULL DEFAULT 0"
+        )
 
 
 def init_db(database):

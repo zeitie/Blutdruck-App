@@ -37,7 +37,7 @@ MEDICATION_FIELDS = (
     "aktiv",
 )
 
-MEASUREMENT_FIELDS = ("sys", "dia", "puls", "beschwerden", "zeitpunkt", "aktiv")
+MEASUREMENT_FIELDS = ("sys", "dia", "puls", "beschwerden", "zeitpunkt", "aktiv", "nv")
 
 INTAKE_FIELDS = ("medikament", "anzahl", "typ")
 
@@ -411,6 +411,8 @@ def _validate_measurement_payload(data, partial=False, existing=None):
         cleaned["zeitpunkt"] = _to_db_time(parsed)
     if "aktiv" in data:
         cleaned["aktiv"] = 1 if data["aktiv"] in (True, 1, "1") else 0
+    if "nv" in data:
+        cleaned["nv"] = 1 if data["nv"] in (True, 1, "1") else 0
     if partial and not cleaned:
         return None, "Keine Felder zum Aktualisieren."
     return cleaned, None
@@ -467,6 +469,12 @@ def _measurement_query(person_id, order="DESC"):
         params.append(int(aktiv))
     elif aktiv != "all":
         return None, None, _error("aktiv muss 0, 1 oder all sein.", 400)
+    nv = request.args.get("nv", "all")
+    if nv in ("0", "1"):
+        query += " AND nv=?"
+        params.append(int(nv))
+    elif nv != "all":
+        return None, None, _error("nv muss 0, 1 oder all sein.", 400)
     query += f" ORDER BY zeitpunkt {order}, id {order}"
     return query, params, None
 
@@ -492,7 +500,7 @@ def create_measurement(person_id):
         return _error(err, 400)
     columns = ["person_id", "sys", "dia"]
     values = [person_id, cleaned["sys"], cleaned["dia"]]
-    for key in ("puls", "beschwerden", "zeitpunkt", "aktiv"):
+    for key in ("puls", "beschwerden", "zeitpunkt", "aktiv", "nv"):
         if key in cleaned:
             columns.append(key)
             values.append(cleaned[key])

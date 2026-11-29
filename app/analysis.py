@@ -70,7 +70,7 @@ def _resolve_range():
 
 def _measurements_in_range(person_id, from_dt, to_dt):
     return get_db().execute(
-        "SELECT * FROM measurements WHERE person_id=? AND aktiv=1 "
+        "SELECT * FROM measurements WHERE person_id=? AND aktiv=1 AND nv=0 "
         "AND zeitpunkt >= ? AND zeitpunkt <= ? ORDER BY zeitpunkt, id",
         (person_id, _to_db_time(from_dt), _to_db_time(to_dt)),
     ).fetchall()
