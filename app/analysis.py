@@ -11,6 +11,8 @@ from .warnstufen import STUFEN, stufe_fuer, stufe_fuer_wert
 analysis_bp = Blueprint("analysis", __name__, url_prefix="/api")
 
 PERIODS = {
+    "7d": (1, 0),
+    "14d": (2, 0),
     "1w": (1, 0),
     "4w": (4, 0),
     "3m": (0, 3),
@@ -88,6 +90,61 @@ def _agg(rows, column):
         "count": len(values),
         "stufe": stufe_fuer_wert(round(mean), column) if column in ("sys", "dia") else None,
     }
+
+
+def kennzahlen(rows):
+    """Min/Max/Durchschnitt je Messgroesse ueber alle uebergebenen Messungen."""
+    return {
+        "count": len(rows),
+        "sys": _agg(rows, "sys"),
+        "dia": _agg(rows, "dia"),
+        "puls": _agg(rows, "puls"),
+    }
+
+
+def stufen_breakdown(rows):
+    """Gruppiert Messungen nach Blutdruckbereich (hoechster der beiden Werte)."""
+    buckets = {stufe["key"]: [] for stufe in STUFEN}
+    for row in rows:
+        buckets[stufe_fuer(row["sys"], row["dia"])["key"]].append(row)
+    total = len(rows)
+    result = []
+    for stufe in STUFEN:
+        subset = buckets[stufe["key"]]
+        result.append(
+            {
+                "key": stufe["key"],
+                "label": stufe["label"],
+                "color": stufe["color"],
+                "count": len(subset),
+                "share": round(len(subset) / total * 100, 1) if total else 0.0,
+                "sys": _agg(subset, "sys"),
+                "dia": _agg(subset, "dia"),
+                "puls": _agg(subset, "puls"),
+            }
+        )
+    return result
+
+
+@analysis_bp.get("/persons/<int:person_id>/analysis/by-stufe")
+def by_stufe(person_id):
+    if not _person_exists(person_id):
+        return _error("Person nicht gefunden.", 404)
+    rng, err = _resolve_range()
+    if err:
+        return err
+    from_dt, to_dt = rng
+    rows = _measurements_in_range(person_id, from_dt, to_dt)
+    return jsonify(
+        {
+            "person_id": person_id,
+            "from": _iso_z(_to_db_time(from_dt)),
+            "to": _iso_z(_to_db_time(to_dt)),
+            "count": len(rows),
+            "gesamt": kennzahlen(rows),
+            "stufen": stufen_breakdown(rows),
+        }
+    )
 
 
 @analysis_bp.get("/warnstufen")

@@ -5,7 +5,7 @@ import pytest
 from openpyxl import Workbook, load_workbook
 
 from app import create_app
-from app.excel_io import HEADERS, XLSX_MIME
+from app.excel_io import EXPORT_HEADERS, HEADERS, XLSX_MIME
 
 
 @pytest.fixture
@@ -90,7 +90,8 @@ def test_export_measurements(client):
     wb = read_workbook(resp.data)
     ws = wb["Messwerte"]
     rows = list(ws.iter_rows(values_only=True))
-    assert rows[0] == HEADERS
+    # Export haengt die Spalte 'hinweis' an (Konflikt-Markierung, beim Import ignoriert)
+    assert rows[0] == EXPORT_HEADERS
     body = rows[1:]
     assert len(body) == 3
     first = body[0]

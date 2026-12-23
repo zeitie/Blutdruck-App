@@ -59,7 +59,14 @@ def _parse_iso(value):
 
 
 def _to_db_time(dt):
-    return dt.astimezone(timezone.utc).replace(tzinfo=None).strftime(DB_TIME_FORMAT)
+    """Zeitstempel in das DB-Format (UTC, ohne Zeitzone) bringen.
+
+    Naive Zeitstempel gelten als UTC - sonst wuerde die lokale Zeitzone
+    des Hosts die Zeitraum-Filter verschieben.
+    """
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=timezone.utc)
+    return dt.astimezone(timezone.utc).strftime(DB_TIME_FORMAT)
 
 
 def _iso_z(db_str):
@@ -451,6 +458,32 @@ def _validate_intake_payload(data, partial=False):
     return cleaned, None
 
 
+CONFLICT_SAME_VALUES = "duplicate"
+CONFLICT_DIFFERENT_VALUES = "conflict"
+
+
+def mark_conflicts(rows):
+    """Messungen mit identischem Zeitpunkt (Minute) markieren.
+
+    ``conflict`` = gleicher Zeitpunkt, abweichende Werte (Import-Konflikt),
+    ``duplicate`` = gleicher Zeitpunkt und gleiche Werte.
+    """
+    groups = {}
+    for row in rows:
+        groups.setdefault(row["zeitpunkt"], []).append(row)
+    flags = {}
+    for group in groups.values():
+        if len(group) < 2:
+            continue
+        variants = {(row["sys"], row["dia"]) for row in group}
+        flag = (
+            CONFLICT_DIFFERENT_VALUES if len(variants) > 1 else CONFLICT_SAME_VALUES
+        )
+        for row in group:
+            flags[row["id"]] = flag
+    return flags
+
+
 def _measurement_query(person_id, order="DESC"):
     query = "SELECT * FROM measurements WHERE person_id=?"
     params = [person_id]
@@ -487,7 +520,13 @@ def list_measurements(person_id):
     if err:
         return err
     rows = get_db().execute(query, params).fetchall()
-    return jsonify([_measurement_dict(row) for row in rows])
+    flags = mark_conflicts(rows)
+    result = []
+    for row in rows:
+        measurement = _measurement_dict(row)
+        measurement["conflict"] = flags.get(row["id"])
+        result.append(measurement)
+    return jsonify(result)
 
 
 @api_bp.post("/persons/<int:person_id>/measurements")
@@ -525,6 +564,28 @@ def update_measurement(measurement_id):
     if not_editable:
         return not_editable
     data = request.get_json(silent=True)
+    cleaned, err = _validate_measurement_payload(data, partial=True, existing=row)
+    if err:
+        return _error(err, 400)
+    _update("measurements", measurement_id, cleaned)
+    return jsonify(_measurement_dict(_fetch("measurements", measurement_id)))
+
+
+@api_bp.put("/measurements/<int:measurement_id>/lock")
+def set_measurement_lock(measurement_id):
+    """Messwert fuer die Statistik sperren bzw. wieder freigeben.
+
+    Sperren ist - anders als Bearbeiten/Loeschen - **jederzeit** erlaubt:
+    ``nv=1`` bedeutet "nicht verwertbar", der Datensatz bleibt in der Liste
+    erhalten, wird aber in keiner Auswertung (Statistik, Diagramme, PDF/Excel-
+    Statistik) beruecksichtigt.
+    """
+    row = _fetch("measurements", measurement_id)
+    if row is None:
+        return _error("Messwert nicht gefunden.", 404)
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict) or "nv" not in data:
+        return _error("Feld nv (true/false) ist erforderlich.", 400)
     cleaned, err = _validate_measurement_payload(data, partial=True, existing=row)
     if err:
         return _error(err, 400)

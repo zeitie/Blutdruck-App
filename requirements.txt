@@ -1,3 +1,4 @@
 flask>=3.0,<4
 gunicorn>=22,<24
 openpyxl>=3.1,<4
+fpdf2>=2.7,<3

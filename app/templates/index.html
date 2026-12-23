@@ -1,0 +1,317 @@
+<!doctype html>
+<html lang="de">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Blutdruck-App</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <span class="brand-mark">BD</span>
+      <div>
+        <h1>Blutdruck-App</h1>
+        <p class="muted" id="status-line">Lade Daten …</p>
+      </div>
+    </div>
+    <div class="person-picker">
+      <label for="person-select">Person</label>
+      <select id="person-select" aria-label="Person auswählen"></select>
+      <button type="button" class="btn" id="btn-person-new">Neu</button>
+      <button type="button" class="btn" id="btn-person-edit">Bearbeiten</button>
+      <button type="button" class="btn danger" id="btn-person-delete">Löschen</button>
+    </div>
+  </header>
+
+  <div id="flash" class="flash" role="status" hidden></div>
+
+  <main class="grid">
+    <section class="card wide" id="card-person">
+      <div class="card-head">
+        <h2>Personendaten</h2>
+      </div>
+      <div id="person-summary" class="person-summary muted">Keine Person ausgewählt.</div>
+      <form id="person-form" class="form" hidden>
+        <div class="form-row">
+          <label>Vorname<input name="vorname" type="text" required maxlength="120"></label>
+          <label>Nachname<input name="nachname" type="text" required maxlength="120"></label>
+        </div>
+        <div class="form-row">
+          <label>Geburtsjahr<input name="geburtsjahr" type="number" min="1900" max="2100" step="1"></label>
+          <label>Hausarzt<input name="hausarzt_name" type="text" maxlength="120"></label>
+        </div>
+        <div class="form-row">
+          <label>Telefon Praxis<input name="hausarzt_telefon" type="text" maxlength="60"></label>
+          <label>E-Mail Praxis<input name="hausarzt_email" type="email" maxlength="160"></label>
+        </div>
+        <div class="form-actions">
+          <button type="submit" class="btn primary">Speichern</button>
+          <button type="button" class="btn" id="btn-person-cancel">Abbrechen</button>
+          <span class="form-error" id="person-error" hidden></span>
+        </div>
+      </form>
+    </section>
+
+    <section class="card wide action-bar" id="card-actions">
+      <div class="action-text">
+        <h2>Messung erfassen</h2>
+        <p class="muted small">
+          Öffnet das Eingabefenster. Beim Öffnen wird die Liste „Messwerte“ aufgeklappt.
+        </p>
+      </div>
+      <div class="form-actions">
+        <button type="button" class="btn primary btn-lg" id="btn-measurement-new">+ Neue Messung</button>
+      </div>
+    </section>
+
+    <section class="card wide" id="card-measurements">
+      <div class="card-head">
+        <h2>
+          <button type="button" class="collapse-toggle" id="btn-measurements-toggle"
+                  aria-expanded="false" aria-controls="measurements-body">
+            <span class="chev" aria-hidden="true">▸</span>
+            <span>Messwerte</span>
+          </button>
+        </h2>
+        <span class="muted small" id="measurements-count"></span>
+      </div>
+      <div id="measurements-body" hidden>
+        <p class="muted small">
+          Gelb markierte Zeilen haben denselben Zeitpunkt (Minute) wie eine andere Messung
+          (Konflikt oder doppelter Eintrag) – bitte einen der Datensätze bearbeiten oder löschen.
+        </p>
+        <div class="table-wrap">
+          <table class="data" id="measurements-table">
+            <thead>
+              <tr>
+                <th scope="col">Datum</th>
+                <th scope="col">Zeit</th>
+                <th scope="col" class="num">Sys</th>
+                <th scope="col" class="num">Dia</th>
+                <th scope="col" class="num">Puls</th>
+                <th scope="col">Bereich</th>
+                <th scope="col">Beschwerden</th>
+                <th scope="col">Aktionen</th>
+              </tr>
+            </thead>
+            <tbody></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <section class="card wide" id="card-stats">
+      <div class="card-head">
+        <h2>Statistik</h2>
+        <span class="muted small" id="stats-range"></span>
+      </div>
+
+      <div class="stat-block" id="stat-block-range">
+        <div class="range-bar" id="range-bar">
+          <span class="toolbar-label">Zeitraum</span>
+          <div class="quick-range" id="quick-range" role="group" aria-label="Schnellauswahl Zeitraum">
+            <button type="button" class="chip" data-days="7">7 Tage</button>
+            <button type="button" class="chip" data-days="14">14 Tage</button>
+            <button type="button" class="chip" data-days="28">4 Wochen</button>
+            <button type="button" class="chip" data-months="3">3 Monate</button>
+            <button type="button" class="chip" data-months="6">6 Monate</button>
+            <button type="button" class="chip" data-free="1">frei</button>
+          </div>
+          <input type="date" id="range-from" aria-label="Zeitraum von">
+          <span class="muted">bis</span>
+          <input type="date" id="range-to" aria-label="Zeitraum bis">
+          <button type="button" class="btn" id="btn-range-apply">Anwenden</button>
+          <span class="muted small" id="range-hint"></span>
+        </div>
+      </div>
+
+      <div class="stat-block" id="stat-block-summary">
+        <h3>Zusammenfassung</h3>
+        <div class="kpi-row" id="kpi-row"></div>
+      </div>
+
+      <div class="stat-block" id="stat-block-table">
+        <h3>Gruppiert nach Blutdruckbereichen</h3>
+        <div class="table-wrap">
+          <table class="data" id="stufen-table">
+            <thead>
+              <tr>
+                <th scope="col">Bereich</th>
+                <th scope="col" class="num">n</th>
+                <th scope="col" class="num">Anteil</th>
+                <th scope="col" class="num">Sys Min</th>
+                <th scope="col" class="num">Sys Ø</th>
+                <th scope="col" class="num">Sys Max</th>
+                <th scope="col" class="num">Dia Min</th>
+                <th scope="col" class="num">Dia Ø</th>
+                <th scope="col" class="num">Dia Max</th>
+                <th scope="col" class="num">Puls Ø</th>
+              </tr>
+            </thead>
+            <tbody></tbody>
+          </table>
+        </div>
+      </div>
+
+      <div class="stat-block" id="stat-block-chart">
+        <h3>Verlauf über den Zeitraum</h3>
+        <p class="muted small">Systolisch (rot) und diastolisch (blau) in mmHg.</p>
+        <div id="chart-wrap" class="chart-wrap"></div>
+      </div>
+    </section>
+
+    <section class="card" id="card-pdf">
+      <div class="card-head">
+        <h2>Export</h2>
+      </div>
+      <p class="muted small">Ausgabe für den oben gewählten Zeitraum.</p>
+      <h3>PDF</h3>
+      <div class="check-list">
+        <label><input type="checkbox" id="pdf-values" checked> Einzelwerte (Tabelle)</label>
+        <label><input type="checkbox" id="pdf-stats" checked> Statistik-Tabellen</label>
+        <label><input type="checkbox" id="pdf-chart" checked> Verlaufsgrafik</label>
+      </div>
+      <div class="form-actions">
+        <button type="button" class="btn primary" id="btn-pdf">PDF herunterladen</button>
+      </div>
+      <p class="muted small" id="pdf-hint">Mindestens eine Ausgabe auswählen.</p>
+      <h3>Excel</h3>
+      <div class="check-list">
+        <label><input type="checkbox" id="xls-values" checked> Einzelwerte (Blatt „Messwerte")</label>
+        <label><input type="checkbox" id="xls-stats" checked> Statistik (Blatt „Statistik")</label>
+      </div>
+      <div class="form-actions">
+        <button type="button" class="btn primary" id="btn-xlsx">Excel herunterladen</button>
+      </div>
+      <p class="muted small" id="xls-hint">Mindestens ein Blatt auswählen.</p>
+    </section>
+    <section class="card" id="card-import">
+      <div class="card-head">
+        <h2>Import (Excel oder CSV)</h2>
+        <a class="small" href="/downloads/blutdruck-vorlage.xlsx">Excel-Vorlage</a>
+      </div>
+      <p class="muted small">
+        Spalten wie in der Vorlage (<code>datum, zeit, sys, dia, puls, beschwerden, medikament,
+        anzahl, typ, aktiv, nv</code>). Import erfolgt in die oben gewählte Person.
+      </p>
+      <div class="form">
+        <label>Datei (.xlsx, .csv)
+          <input type="file" id="import-file" accept=".xlsx,.csv,.txt,.tsv">
+        </label>
+        <div class="form-actions">
+          <button type="button" class="btn" id="btn-import-preview">Vorschau anzeigen</button>
+          <span class="form-error" id="import-error" hidden></span>
+        </div>
+      </div>
+
+      <div id="import-manual" hidden>
+        <h3>Manuelle Einstellungen</h3>
+        <p class="muted small" id="import-manual-hint"></p>
+        <div class="form">
+          <div class="form-row">
+            <label>Trennzeichen
+              <select id="import-separator">
+                <option value="auto">automatisch</option>
+                <option value=";">Semikolon ;</option>
+                <option value="	">Tabulator</option>
+                <option value="|">Pipe |</option>
+                <option value=",">Komma ,</option>
+              </select>
+            </label>
+            <label>Kodierung
+              <select id="import-encoding">
+                <option value="auto">automatisch</option>
+                <option value="utf-8-sig">UTF-8 mit BOM</option>
+                <option value="utf-8">UTF-8</option>
+                <option value="cp1252">Windows-1252</option>
+              </select>
+            </label>
+          </div>
+          <div class="form-row">
+            <label>Systolisch aus Spalte
+              <input type="text" id="import-col-sys" placeholder="z. B. Systole">
+            </label>
+            <label>Diastolisch aus Spalte
+              <input type="text" id="import-col-dia" placeholder="z. B. Diastole">
+            </label>
+          </div>
+          <div class="form-actions">
+            <button type="button" class="btn" id="btn-import-retry">Erneut prüfen</button>
+          </div>
+        </div>
+      </div>
+
+      <div id="import-preview" hidden>
+        <h3>Vorschau</h3>
+        <p class="small" id="import-summary"></p>
+        <div class="table-wrap">
+          <table class="data" id="import-table">
+            <thead>
+              <tr>
+                <th scope="col">Zeile</th>
+                <th scope="col">Status</th>
+                <th scope="col">Datum</th>
+                <th scope="col">Werte</th>
+                <th scope="col">Hinweis</th>
+              </tr>
+            </thead>
+            <tbody></tbody>
+          </table>
+        </div>
+        <div class="import-mode">
+          <span class="muted small">Bei Duplikaten:</span>
+          <label><input type="radio" name="import-mode" value="keep" checked> Originale behalten</label>
+          <label><input type="radio" name="import-mode" value="overwrite"> Mit Import überschreiben</label>
+        </div>
+        <div class="form-actions">
+          <button type="button" class="btn primary" id="btn-import-run">Import starten</button>
+          <span class="form-error" id="import-result" hidden></span>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="footer muted small">
+    <a href="/health">Health-Check</a> ·
+    <a href="/downloads/blutdruck-vorlage.xlsx">Excel-Vorlage</a> ·
+    <span id="footer-db"></span>
+  </footer>
+
+  <dialog id="measurement-dialog" class="modal" aria-labelledby="input-title">
+    <div class="modal-head">
+      <h2 id="input-title">Neue Messung</h2>
+      <span class="stufe-chip" id="input-stufe" hidden></span>
+      <button type="button" class="modal-close" id="btn-measurement-close" aria-label="Schließen">×</button>
+    </div>
+    <form id="measurement-form" class="form">
+      <div class="form-row">
+        <label>Zeitpunkt<input name="zeitpunkt" type="datetime-local" required></label>
+        <label>Puls (1/min)<input name="puls" type="number" min="20" max="250" step="1"></label>
+      </div>
+      <div class="form-row">
+        <label>Systolisch (mmHg)<input name="sys" type="number" min="40" max="300" step="1" required></label>
+        <label>Diastolisch (mmHg)<input name="dia" type="number" min="25" max="200" step="1" required></label>
+      </div>
+      <label>Beschwerden / Notiz<textarea name="beschwerden" rows="2" maxlength="2000" placeholder="z. B. Kopfschmerzen, Schwindel"></textarea></label>
+      <details class="extra">
+        <summary>Medikamenteneinnahme erfassen (optional)</summary>
+        <div class="form-row">
+          <label>Medikament<input name="medikament" type="text" maxlength="120" placeholder="z. B. Ramipril"></label>
+          <label>Anzahl / Dosis<input name="anzahl" type="number" min="0" step="0.5"></label>
+        </div>
+        <div class="form-row">
+          <label>Typ<input name="typ" type="text" maxlength="40" placeholder="z. B. Tablette"></label>
+        </div>
+      </details>
+      <div class="form-actions">
+        <button type="submit" class="btn primary" id="btn-measurement-submit">Messung speichern</button>
+        <button type="button" class="btn" id="btn-measurement-cancel">Abbrechen</button>
+        <span class="form-error" id="measurement-error" hidden></span>
+      </div>
+    </form>
+  </dialog>
+
+  <script src="{{ url_for('static', filename='app.js') }}"></script>
+</body>
+</html>

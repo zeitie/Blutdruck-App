@@ -180,3 +180,31 @@ def test_timeseries(client):
     assert client.get(f"{base}?interval_hours=200").status_code == 400
     assert client.get(f"{base}?interval_hours=abc").status_code == 400
     assert client.get("/api/persons/99/analysis/timeseries").status_code == 404
+
+
+@pytest.mark.parametrize("period,days", [("7d", 7), ("14d", 14), ("1w", 7)])
+def test_period_kurzzeitraeume(client, period, days):
+    person = make_person(client)
+    make_measurement(client, person["id"], 120, 80, days_ago=days - 1)
+    make_measurement(client, person["id"], 130, 85, days_ago=days + 3)
+    response = client.get(f"/api/persons/{person['id']}/analysis/summary?period={period}")
+    assert response.status_code == 200
+    assert response.get_json()["count"] == 1
+
+
+def test_period_unbekannt(client):
+    person = make_person(client)
+    response = client.get(f"/api/persons/{person['id']}/analysis/summary?period=5d")
+    assert response.status_code == 400
+    assert "period" in response.get_json()["error"]
+
+
+def test_by_stufe_liefert_anteil(client):
+    person = make_person(client)
+    make_measurement(client, person["id"], 120, 80, days_ago=1)
+    make_measurement(client, person["id"], 125, 82, days_ago=2)
+    make_measurement(client, person["id"], 160, 100, days_ago=3)
+    data = client.get(f"/api/persons/{person['id']}/analysis/by-stufe").get_json()
+    normal = next(entry for entry in data["stufen"] if entry["key"] == "normal")
+    assert normal["share"] == pytest.approx(66.7)
+    assert round(sum(entry["share"] for entry in data["stufen"]), 1) == 100.0

@@ -158,3 +158,128 @@ def test_medication_validation_and_404(client):
     assert client.get("/api/medications/99").status_code == 404
     assert client.put("/api/medications/99", json={"name": "X"}).status_code == 404
     assert client.delete("/api/medications/99").status_code == 404
+
+
+def test_messungen_mit_gleichem_zeitpunkt_werden_markiert(client):
+    person = client.post(
+        "/api/persons", json={"nachname": "Mustermann", "vorname": "Erika"}
+    ).get_json()
+    zeitpunkt = "2026-12-17T08:15:00Z"
+
+    a = client.post(
+        f"/api/persons/{person['id']}/measurements",
+        json={"sys": 129, "dia": 81, "zeitpunkt": zeitpunkt},
+    ).get_json()
+    b = client.post(
+        f"/api/persons/{person['id']}/measurements",
+        json={"sys": 140, "dia": 90, "zeitpunkt": zeitpunkt},
+    ).get_json()
+    c = client.post(
+        f"/api/persons/{person['id']}/measurements",
+        json={"sys": 140, "dia": 90, "zeitpunkt": "2026-12-18T08:15:00Z"},
+    ).get_json()
+
+    rows = client.get(f"/api/persons/{person['id']}/measurements").get_json()
+    flags = {row["id"]: row["conflict"] for row in rows}
+    # gleicher Zeitpunkt, andere Werte -> Konflikt
+    assert flags[a["id"]] == "conflict"
+    assert flags[b["id"]] == "conflict"
+    # eigener Zeitpunkt -> unauffaellig
+    assert flags[c["id"]] is None
+
+
+def test_messungen_gleicher_zeitpunkt_gleiche_werte_sind_doppelt(client):
+    person = client.post(
+        "/api/persons", json={"nachname": "Mustermann", "vorname": "Erika"}
+    ).get_json()
+    for _ in range(2):
+        client.post(
+            f"/api/persons/{person['id']}/measurements",
+            json={"sys": 128, "dia": 82, "zeitpunkt": "2026-12-17T08:15:00Z"},
+        )
+    rows = client.get(f"/api/persons/{person['id']}/measurements").get_json()
+    assert [row["conflict"] for row in rows] == ["duplicate", "duplicate"]
+
+
+def test_einzelmessung_ohne_konflikt(client):
+    person = client.post(
+        "/api/persons", json={"nachname": "Mustermann", "vorname": "Erika"}
+    ).get_json()
+    client.post(
+        f"/api/persons/{person['id']}/measurements",
+        json={"sys": 128, "dia": 82, "zeitpunkt": "2026-12-17T08:15:00Z"},
+    )
+    rows = client.get(f"/api/persons/{person['id']}/measurements").get_json()
+    assert rows[0]["conflict"] is None
+    # Einzelabruf bleibt schlank (keine Konfliktinfo noetig)
+    single = client.get(f"/api/measurements/{rows[0]['id']}").get_json()
+    assert "conflict" not in single
+
+
+def test_messwert_sperren_wirkt_auf_statistik(client):
+    person = make_person(client)
+    messung = client.post(
+        f"/api/persons/{person['id']}/measurements",
+        json={"sys": 200, "dia": 120, "zeitpunkt": "2026-12-17T08:15:00Z"},
+    ).get_json()
+    normal = client.post(
+        f"/api/persons/{person['id']}/measurements",
+        json={"sys": 120, "dia": 80, "zeitpunkt": "2026-12-18T08:15:00Z"},
+    ).get_json()
+
+    def kennzahlen():
+        return client.get(f"/api/persons/{person['id']}/analysis/summary").get_json()
+
+    vorher = kennzahlen()
+    assert vorher["count"] == 2
+    assert vorher["sys"]["max"] == 200
+
+    gesperrt = client.put(f"/api/measurements/{messung['id']}/lock", json={"nv": 1})
+    assert gesperrt.status_code == 200
+    assert gesperrt.get_json()["nv"] == 1
+
+    nachher = kennzahlen()
+    assert nachher["count"] == 1
+    assert nachher["sys"]["max"] == 120
+
+    # Datensatz bleibt in der Liste erhalten
+    liste = client.get(f"/api/persons/{person['id']}/measurements").get_json()
+    assert {m["id"]: m["nv"] for m in liste} == {messung["id"]: 1, normal["id"]: 0}
+
+    freigegeben = client.put(f"/api/measurements/{messung['id']}/lock", json={"nv": 0})
+    assert freigegeben.status_code == 200
+    assert kennzahlen()["count"] == 2
+
+
+def test_sperren_ist_auch_nach_24h_moeglich(client):
+    from app.db import get_db
+
+    person = make_person(client)
+    messung = client.post(
+        f"/api/persons/{person['id']}/measurements",
+        json={"sys": 140, "dia": 90, "zeitpunkt": "2026-12-17T08:15:00Z"},
+    ).get_json()
+    with client.application.app_context():
+        get_db().execute(
+            "UPDATE measurements SET created_at='2026-01-01 08:00:00' WHERE id=?",
+            (messung["id"],),
+        )
+        get_db().commit()
+
+    liste = client.get(f"/api/persons/{person['id']}/measurements").get_json()
+    assert liste[0]["editable"] is False
+    assert client.put(f"/api/measurements/{messung['id']}", json={"sys": 141}).status_code == 403
+    assert client.delete(f"/api/measurements/{messung['id']}").status_code == 403
+
+    # Sperren bleibt erlaubt
+    assert client.put(f"/api/measurements/{messung['id']}/lock", json={"nv": 1}).status_code == 200
+    assert client.get(f"/api/measurements/{messung['id']}").get_json()["nv"] == 1
+
+
+def test_sperren_braucht_nv_feld(client):
+    person = make_person(client)
+    messung = client.post(
+        f"/api/persons/{person['id']}/measurements", json={"sys": 130, "dia": 85}
+    ).get_json()
+    assert client.put(f"/api/measurements/{messung['id']}/lock", json={}).status_code == 400
+    assert client.put("/api/measurements/9999/lock", json={"nv": 1}).status_code == 404

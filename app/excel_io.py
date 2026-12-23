@@ -2,7 +2,9 @@ import io
 from datetime import date, datetime, time, timezone
 
 from openpyxl import Workbook, load_workbook
+from openpyxl.styles import Font, PatternFill
 
+from .analysis import kennzahlen, stufen_breakdown
 from .api import (
     DB_TIME_FORMAT,
     FUTURE_TOLERANCE,
@@ -15,6 +17,10 @@ from .api import (
 XLSX_MIME = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 SHEET_MESSWERTE = "Messwerte"
 TEMPLATE_FILENAME = "blutdruck-vorlage.xlsx"
+SHEET_STATISTIK = "Statistik"
+EXPORT_PARTS = ("values", "stats")
+CONFLICT_FILLS = {"conflict": "FFF4DE", "duplicate": "F3F4F6"}
+CONFLICT_LABELS = {"conflict": "Konflikt", "duplicate": "doppelt"}
 
 HEADERS = (
     "datum",
@@ -31,6 +37,8 @@ HEADERS = (
 )
 LEGACY_HEADERS = ("zeitpunkt",)
 KNOWN_HEADERS = HEADERS + LEGACY_HEADERS
+# Export haengt eine Spalte an, die beim Import ignoriert wird
+EXPORT_HEADERS = HEADERS + ("hinweis",)
 
 ANLEITUNG = [
     ["Blutdruck-App - Excel-Vorlage fuer die Messwert-Erfassung"],
@@ -105,16 +113,22 @@ def write_template(path):
         handle.write(build_template_bytes())
 
 
-def build_measurements_bytes(person, measurement_rows, intake_rows):
-    wb = Workbook()
-    ws = wb.active
-    ws.title = SHEET_MESSWERTE
-    ws.append(list(HEADERS))
+def _fill_measurements_sheet(ws, measurement_rows, intake_rows, conflict_flags=None):
+    """Blatt 'Messwerte' fuellen.
+
+    Mit ``conflict_flags`` (Dict id -> "conflict"/"duplicate") bekommen die Zeilen
+    eine farbige Hinterlegung und eine zusaetzliche Spalte ``hinweis``.
+    """
+    has_hint = conflict_flags is not None
+    ws.append(list(EXPORT_HEADERS if has_hint else HEADERS))
+    fill = None
     intakes_by_measurement = {}
     for row in intake_rows:
         intakes_by_measurement.setdefault(row["measurement_id"], []).append(row)
     for row in measurement_rows:
         dt = datetime.strptime(row["zeitpunkt"], DB_TIME_FORMAT)
+        flag = (conflict_flags or {}).get(row["id"])
+        extra = [CONFLICT_LABELS.get(flag)] if has_hint else []
         ws.append(
             [
                 dt.date(),
@@ -128,9 +142,18 @@ def build_measurements_bytes(person, measurement_rows, intake_rows):
                 None,
                 row["aktiv"],
                 "X" if row["nv"] else None,
+                *extra,
             ]
         )
         _set_datetime_formats(ws, ws.max_row)
+        if flag:
+            fill = PatternFill(
+                start_color=CONFLICT_FILLS[flag],
+                end_color=CONFLICT_FILLS[flag],
+                fill_type="solid",
+            )
+            for cell in ws[ws.max_row]:
+                cell.fill = fill
         for intake in intakes_by_measurement.get(row["id"], []):
             ws.append(
                 [
@@ -147,10 +170,154 @@ def build_measurements_bytes(person, measurement_rows, intake_rows):
                     None,
                 ]
             )
+
+
+def _add_info_sheet(wb, person, measurement_rows):
     info = wb.create_sheet("Info")
     info.append(["Person", f"{person['vorname']} {person['nachname']}"])
     info.append(["Erstellt am (UTC)", _iso_z(_utcnow().strftime("%Y-%m-%d %H:%M:%S"))])
     info.append(["Anzahl Messwerte", len(measurement_rows)])
+    return info
+
+
+def _add_statistik_sheet(wb, person, stats_rows, period_label):
+    """Zweites Arbeitsblatt: Kennzahlen, Bereiche mit Anteil und Zeile 'Gesamt'."""
+    ws = wb.create_sheet(SHEET_STATISTIK)
+    bold = Font(bold=True)
+
+    for cell in ("A1",):
+        ws[cell].font = Font(bold=True, size=14)
+    ws["A1"] = "Statistik - Blutdruck"
+    ws["A2"] = "Person"
+    ws["B2"] = f"{person['vorname']} {person['nachname']}".strip()
+    if person["geburtsjahr"]:
+        ws["A3"] = "Geburtsjahr"
+        ws["B3"] = person["geburtsjahr"]
+        next_row = 4
+    else:
+        next_row = 3
+    ws.cell(next_row, 1, "Zeitraum")
+    ws.cell(next_row, 2, period_label)
+    ws.cell(next_row + 1, 1, "Messungen im Zeitraum")
+    ws.cell(next_row + 1, 2, len(stats_rows))
+    ws.cell(next_row + 2, 1, "Erstellt am (UTC)")
+    ws.cell(next_row + 2, 2, _iso_z(_utcnow().strftime("%Y-%m-%d %H:%M:%S")))
+
+    uebersicht = kennzahlen(stats_rows)
+    row = next_row + 4
+    ws.cell(row, 1, "Kennzahlen").font = bold
+    row += 1
+    for column, title in enumerate(
+        ("Kennzahl", "Minimum", "Maximum", "Durchschnitt", "Messungen"), start=1
+    ):
+        ws.cell(row, column, title).font = bold
+    for label, key, digits in (
+        ("Systolisch", "sys", 1),
+        ("Diastolisch", "dia", 1),
+        ("Puls", "puls", 1),
+    ):
+        row += 1
+        agg = uebersicht[key]
+        ws.cell(row, 1, label)
+        if agg["count"]:
+            ws.cell(row, 2, agg["min"])
+            ws.cell(row, 3, agg["max"])
+            ws.cell(row, 4, agg["mean"]).number_format = "0.0" if digits else "0"
+            ws.cell(row, 5, agg["count"])
+        else:
+            for column in range(2, 5):
+                ws.cell(row, column, "-")
+            ws.cell(row, 5, 0)
+
+    row += 3
+    ws.cell(row, 1, "Nach Blutdruckbereichen").font = bold
+    row += 1
+    headers = (
+        "Bereich",
+        "n",
+        "Anteil %",
+        "Sys Min",
+        "Sys Ø",
+        "Sys Max",
+        "Dia Min",
+        "Dia Ø",
+        "Dia Max",
+        "Puls Ø",
+    )
+    for column, title in enumerate(headers, start=1):
+        ws.cell(row, column, title).font = bold
+
+    # Anzeige von oben (sehr hoch) nach unten (sehr niedrig), danach die Summe
+    for entry in reversed(stufen_breakdown(stats_rows)):
+        row += 1
+        ws.cell(row, 1, entry["label"])
+        ws.cell(row, 2, entry["count"])
+        ws.cell(row, 3, entry["share"]).number_format = "0.0"
+        if entry["count"]:
+            ws.cell(row, 4, entry["sys"]["min"])
+            ws.cell(row, 5, entry["sys"]["mean"]).number_format = "0.0"
+            ws.cell(row, 6, entry["sys"]["max"])
+            ws.cell(row, 7, entry["dia"]["min"])
+            ws.cell(row, 8, entry["dia"]["mean"]).number_format = "0.0"
+            ws.cell(row, 9, entry["dia"]["max"])
+            ws.cell(row, 10, entry["puls"]["mean"]).number_format = "0.0"
+        else:
+            for column in range(4, 11):
+                ws.cell(row, column, "-")
+
+    row += 1
+    total = uebersicht
+    ws.cell(row, 1, "Gesamt").font = bold
+    ws.cell(row, 2, len(stats_rows)).font = bold
+    ws.cell(row, 3, 100.0 if stats_rows else 0.0).number_format = "0.0"
+    if total["sys"]["count"]:
+        ws.cell(row, 4, total["sys"]["min"])
+        ws.cell(row, 5, total["sys"]["mean"]).number_format = "0.0"
+        ws.cell(row, 6, total["sys"]["max"])
+        ws.cell(row, 7, total["dia"]["min"])
+        ws.cell(row, 8, total["dia"]["mean"]).number_format = "0.0"
+        ws.cell(row, 9, total["dia"]["max"])
+        ws.cell(row, 10, total["puls"]["mean"]).number_format = "0.0"
+    else:
+        for column in range(4, 11):
+            ws.cell(row, column, "-")
+
+    ws.column_dimensions["A"].width = 24
+    for column in "BCDEFGHIJ":
+        ws.column_dimensions[column].width = 12
+    return ws
+
+
+def build_measurements_bytes(person, measurement_rows, intake_rows):
+    wb = Workbook()
+    ws = wb.active
+    ws.title = SHEET_MESSWERTE
+    _fill_measurements_sheet(ws, measurement_rows, intake_rows)
+    _add_info_sheet(wb, person, measurement_rows)
+    return _to_bytes(wb)
+
+
+def build_export_bytes(
+    person,
+    measurement_rows,
+    intake_rows,
+    stats_rows,
+    period_label,
+    parts=EXPORT_PARTS,
+    conflict_flags=None,
+):
+    """Export mit waehlbaren Blaettern: Einzelwerte und/oder Statistik."""
+    parts = [part for part in EXPORT_PARTS if part in parts]
+    wb = Workbook()
+    ws = wb.active
+    ws.title = SHEET_MESSWERTE
+    if "values" in parts:
+        _fill_measurements_sheet(ws, measurement_rows, intake_rows, conflict_flags)
+        _add_info_sheet(wb, person, measurement_rows)
+    else:
+        wb.remove(ws)
+    if "stats" in parts:
+        _add_statistik_sheet(wb, person, stats_rows, period_label)
     return _to_bytes(wb)
 
 
@@ -194,7 +361,15 @@ def _parse_date_cell(value):
     if isinstance(value, date):
         return value
     if isinstance(value, str):
-        return date.fromisoformat(value.strip())
+        text = value.strip()
+        for fmt in ("%Y-%m-%d", "%d.%m.%Y", "%d.%m.%y", "%d/%m/%Y"):
+            try:
+                return datetime.strptime(text, fmt).date()
+            except ValueError:
+                continue
+        raise ValueError(
+            "datum muss ein Datum oder Text im Format JJJJ-MM-TT oder TT.MM.JJJJ sein."
+        )
     raise ValueError("datum muss ein Datum oder Text im Format JJJJ-MM-TT sein.")
 
 
@@ -206,7 +381,17 @@ def _parse_time_cell(value):
     if isinstance(value, time):
         return value.replace(tzinfo=None)
     if isinstance(value, str):
-        return time.fromisoformat(value.strip())
+        text = value.strip()
+        try:
+            return time.fromisoformat(text)
+        except ValueError:
+            pass
+        for fmt in ("%H:%M", "%H.%M", "%H:%M:%S", "%H.%M:%S"):
+            try:
+                return datetime.strptime(text, fmt).time()
+            except ValueError:
+                continue
+        raise ValueError("zeit muss eine Uhrzeit oder Text im Format SS:MM[:SS] sein.")
     raise ValueError("zeit muss eine Uhrzeit oder Text im Format SS:MM[:SS] sein.")
 
 
@@ -276,7 +461,9 @@ def _parse_row(row_number, values):
     has_dia = not _is_empty(dia_raw)
 
     intake = None
-    if medikament or not _is_empty(values.get("anzahl")) or not _is_empty(values.get("typ")):
+    # Einnahme nur bei gefuelltem Medikament: verirrte Werte in 'anzahl'/'typ'
+    # (z. B. verrutschte Spalten in CSV) blockieren sonst den Messwert.
+    if medikament:
         anzahl_raw = values.get("anzahl")
         anzahl = None
         if not _is_empty(anzahl_raw):
@@ -291,12 +478,12 @@ def _parse_row(row_number, values):
                 return None, "anzahl muss eine nicht-negative Zahl sein."
         typ = _as_text(values.get("typ"))
         intake = {"medikament": medikament, "anzahl": anzahl, "typ": typ}
-        if intake["medikament"] is None:
-            return None, "medikament darf nicht leer sein."
 
     if not has_sys and not has_dia:
         if intake is not None:
             return {"row": row_number, "measurement": None, "intake": intake}, None
+        if not _is_empty(values.get("anzahl")) or not _is_empty(values.get("typ")):
+            return None, "medikament fehlt, obwohl anzahl/typ angegeben sind."
         return None, "sys und dia fehlen."
     if not has_sys or not has_dia:
         return None, "sys und dia sind erforderlich."
@@ -371,20 +558,35 @@ def parse_measurements_workbook(data):
             raise ExcelImportError(
                 "Kopfzeile muss mindestens die Spalten 'sys' und 'dia' enthalten."
             )
-        actions = []
-        errors = []
-        for row_number, row in enumerate(rows, start=2):
-            values = {
-                name: (row[idx] if idx < len(row) else None)
-                for name, idx in columns.items()
-            }
-            if all(_is_empty(value) for value in values.values()):
-                continue
-            action, err = _parse_row(row_number, values)
-            if err:
-                errors.append({"row": row_number, "error": err})
-            else:
-                actions.append(action)
-        return actions, errors
+        return build_actions(
+            (
+                row_number,
+                {
+                    name: (row[idx] if idx < len(row) else None)
+                    for name, idx in columns.items()
+                },
+            )
+            for row_number, row in enumerate(rows, start=2)
+        )
     finally:
         wb.close()
+
+
+def build_actions(numbered_rows):
+    """Wertet Zeilen (Zeilennummer, Werte-Dict) zu Aktionen aus.
+
+    Gemeinsame Pipeline fuer Excel- und CSV-Import: liefert
+    ``(actions, errors)``; jede Aktion ist
+    ``{"row", "measurement": {...}|None, "intake": {...}|None}``.
+    """
+    actions = []
+    errors = []
+    for row_number, values in numbered_rows:
+        if all(_is_empty(value) for value in values.values()):
+            continue
+        action, err = _parse_row(row_number, values)
+        if err:
+            errors.append({"row": row_number, "error": err})
+        else:
+            actions.append(action)
+    return actions, errors
