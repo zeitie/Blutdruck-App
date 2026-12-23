@@ -24,6 +24,17 @@ fi
 
 export BLUTDRUCK_DB_PATH="${BLUTDRUCK_DB_PATH:-$DATA_DIR/blutdruck.db}"
 
+# Schema einmalig vor dem Fork initialisieren: mehrere Gunicorn-Worker, die
+# gleichzeitig initialisieren, kollidieren auf langsamen Dateisystemen
+# (z. B. CIFS/NFS) mit "database is locked".
+python - "$BLUTDRUCK_DB_PATH" <<'PY'
+import sys
+
+from app.db import init_db
+
+init_db(sys.argv[1])
+PY
+
 exec gunicorn \
     --bind "0.0.0.0:$PORT" \
     --certfile "$CERT_DIR/cert.pem" \
