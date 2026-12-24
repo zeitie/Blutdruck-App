@@ -79,9 +79,30 @@ git push origin v1.0.0
 
 Ergebnis: `ghcr.io/zeitie/blutdruck-app:1.0.0` und `…:latest`.
 
-Damit TrueNAS ohne Login ziehen darf, muss das GHCR-Paket **public** sein:
-GitHub → Profil/Organisation → *Packages* → `blutdruck-app` → *Package settings* →
-*Change visibility* → *Public*.
+Damit TrueNAS **ohne Login** ziehen darf, muss das GHCR-Paket public sein:
+<https://github.com/users/zeitie/packages/container/blutdruck-app/settings> →
+*Danger Zone* → *Change package visibility* → *Public* (Bestätigung: `zeitie/blutdruck-app` eintippen).
+
+> **Zwei getrennte Schalter:** Die Sichtbarkeit des *Repositories*
+> (`github.com/zeitie/Blutdruck-App`) hat **keinen** Einfluss auf das *Paket* in
+> der Container Registry. Ein öffentliches Repo mit privatem Paket führt weiterhin
+> zu `unauthorized` beim Pull. Anonym prüfbar:
+>
+> ```bash
+> curl -s "https://ghcr.io/token?scope=repository:zeitie/blutdruck-app:pull&service=ghcr.io"
+> # public: {"token":"…"}
+> # privat: {"errors":[{"code":"UNAUTHORIZED",…}]}
+> ```
+>
+> Falls die Einstellungsseite im Browser nicht auftaucht, per API umschalten
+> (PAT mit `read:packages` + `write:packages`):
+>
+> ```bash
+> curl -X PATCH -H "Authorization: Bearer $GH_TOKEN" \
+>   -H "Accept: application/vnd.github+json" \
+>   https://api.github.com/user/packages/container/blutdruck-app \
+>   -d '{"visibility":"public"}'
+> ```
 
 > Hinweis: Der Registry-Name ist immer klein geschrieben, auch wenn das Repo
 > `Blutdruck-App` heißt → `ghcr.io/zeitie/blutdruck-app`.
@@ -232,12 +253,21 @@ Anzupassen sind nur drei Stellen: `image` (eigenes Registry-Ziel + Tag),
 
 Beim ersten Start erzeugt der Container ein selbstsigniertes Zertifikat
 (CN = `BLUTDRUCK_CERT_CN`, SAN zusätzlich `localhost` und `127.0.0.1`).
+
 Der Browser zeigt deshalb eine Sicherheitswarnung → einmalig „Erweitert →
 Trotzdem fortfahren“. Der SHA-256-Fingerabdruck steht beim ersten Start im Log:
 
 ```bash
 midclt call app.logs blutdruck-app | grep -i fingerprint
 ```
+
+> Der aufgerufene Name **muss** dem CN/SAN entsprechen. Wird z. B.
+> `https://TRUENAS:8443` aufgerufen, das Zertifikat aber für `TRUENAS.local`
+> ausgestellt, verwirft der Browser das Zertifikat sofort – im Container-Log steht
+> dann `[SSL: SSLV3_ALERT_BAD_CERTIFICATE]`. Abhilfe: entweder die URL an den
+> Zertifikatsnamen anpassen, oder `BLUTDRUCK_CERT_CN` auf den aufgerufenen Namen
+> setzen, `cert.pem` und `key.pem` im `certs`-Dataset löschen und die App neu
+> starten (der Entrypoint erzeugt das Zertifikat dann passend neu).
 
 **Eigenes Zertifikat** statt Selbstsignierung: `cert.pem` und `key.pem`
 (vollständige Kette, RSA/ECDSA) vor dem ersten Start in das `certs`-Dataset legen.
@@ -278,9 +308,25 @@ Installation nicht mehr editierbar – für Updates zählt der Image-Tag.
 
 ### Backup
 
-**Periodische Snapshot-Aufgabe** auf `NVME1/Apps/blutdruck-app` (rekursiv,
-z. B. stündlich, Aufbewahrung 30 Tage): Datenbank und Zertifikate liegen dann
-konsistent im Snapshot (ZFS-Snapshots sind atomar, auch bei offener SQLite-Datei).
+**Periodische Snapshot-Aufgabe** auf `NVME1/Apps/blutdruck-app` (täglich,
+Aufbewahrung 30 Tage): Datenbank und Zertifikate liegen dann konsistent im
+Snapshot (ZFS-Snapshots sind atomar, auch bei offener SQLite-Datei). Anlegen über
+WebGUI (*Datasets → Snapshots → Add*) oder per API:
+
+```bash
+midclt call pool.snapshottask.create '{
+  "dataset": "NVME1/Apps/blutdruck-app",
+  "recursive": false,
+  "lifetime_value": 30,
+  "lifetime_unit": "DAY",
+  "naming_schema": "auto-%Y-%m-%d_%H-%M",
+  "allow_empty": true,
+  "schedule": {"minute": "0", "hour": "3", "dom": "*", "month": "*", "dow": "*"},
+  "enabled": true
+}'
+
+midclt call pool.snapshottask.run <id>   # sofort einen Snapshot erzeugen (Test)
+```
 
 Zusätzlich/extern:
 
@@ -307,7 +353,10 @@ müssen bei Bedarf separat gelöscht werden.
 |---|---|---|
 | App bleibt `DEPLOYING`, Log zeigt `database is locked` | `/app/data` liegt auf SMB/NFS | Host-Path auf ein lokales ZFS-Dataset zeigen lassen |
 | `Bind for 0.0.0.0:8443 failed: port is already allocated` | Port belegt | freien Host-Port wählen (z. B. 8444) und Portal anpassen |
-| `manifest unknown` / `unauthorized` beim Pull | falscher Registry-Pfad, privates GHCR-Paket, falsches Tag | Pfad klein schreiben, Paket public machen oder Registry-Login in TrueNAS hinterlegen |
+| `unauthorized` beim Pull, obwohl das **Repo** public ist | Paket-Sichtbarkeit ist ein separates Objekt in GHCR | Paket auf public stellen (Abschnitt 3, „Zwei getrennte Schalter“) |
+| `unauthorized` beim Pull | Paket privat oder falscher Registry-Pfad | Pfad klein schreiben, Paket public machen oder Registry-Login hinterlegen |
+| `manifest unknown` beim Pull | Image-Tag existiert nicht | vorhandene Tags prüfen (`…/tags/list`) oder `:latest` verwenden |
+| Container-Log zeigt `SSLV3_ALERT_BAD_CERTIFICATE`, Browser verwirft das Zertifikat | `BLUTDRUCK_CERT_CN` passt nicht zum aufgerufenen Namen | URL an CN angleichen oder `CERT_CN` setzen, `cert.pem`/`key.pem` löschen, App neu starten |
 | Seite lädt nicht, Container `healthy` | Aufruf über HTTP statt HTTPS | `https://…:8443` verwenden |
 | Browser: `ERR_SSL_PROTOCOL_ERROR` | Port 8443 zeigt auf einen anderen Dienst | Portmapping prüfen (`8443:443`) |
 | Zertifikatswarnung bei jedem Aufruf | selbstsigniert | eigenes Zertifikat in `certs` legen oder Warnung akzeptieren |
