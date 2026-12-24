@@ -228,3 +228,8 @@ python -m pytest
 | `BLUTDRUCK_CERT_CN` | `blutdruck-app.local` | Common Name des Zertifikats |
 | `BLUTDRUCK_CERT_DAYS` | `825` | Gültigkeit des Zertifikats in Tagen |
 | `GUNICORN_WORKERS` | `2` | Gunicorn-Worker |
+
+## Lizenz
+
+MIT – siehe [`LICENSE`](LICENSE) (englisch, rechtlich verbindlich) und
+[`LICENSE.de`](LICENSE.de) (deutsche Übersetzung zur Information).
