@@ -146,3 +146,15 @@ def test_messwerte_aktionen_nutzen_icons_statt_text(client):
     assert ".icon-btn" in stylesheet
     assert ".icon-tooltip" in stylesheet
     assert "tr.row-locked" in stylesheet
+
+
+def test_footer_enthaelt_poc_hinweis(client):
+    """Der PoC-Hinweis muss dauerhaft in der Oberflaeche sichtbar sein."""
+    html = client.get("/").get_data(as_text=True)
+    assert "Proof of Concept" in html
+    assert "kein Login" in html
+    assert "eigene Gefahr" in html
+    # Der Hinweis steht im Footer, nicht in einem nur per JS gefuellten Element
+    footer = html.split("<footer", 1)[1].split("</footer>", 1)[0]
+    assert "poc-hint" in footer
+    assert "Proof of Concept" in footer

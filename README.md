@@ -23,6 +23,8 @@ Self-Signed-SSL-Zertifikat.
 >
 > Nur in einem vertrauenswürdigen Netzsegment betreiben, **niemals ins Internet
 > stellen** (siehe [`docs/TRUENAS-25.04.md`](docs/TRUENAS-25.04.md), Abschnitt 10).
+> Was fehlt und in welcher Reihenfolge es nachgezogen werden soll, steht in
+> [`docs/SICHERHEIT.md`](docs/SICHERHEIT.md).
 
 ## Phase 1: Grundgerüst
 
@@ -257,4 +259,6 @@ MIT – siehe [`LICENSE`](LICENSE) (englisch, rechtlich verbindlich) und
 Die Software wird im Sinne der MIT-Lizenz „AS IS“ ohne Gewährleistung
 bereitgestellt. Ergänzend gilt der **PoC-Hinweis am Anfang dieses Dokuments**:
 keine Sicherheitsmaßnahmen, kein Penetrationstest, Nutzung auf eigene Gefahr
-und ohne Anspruch auf Schadensersatz.
+und ohne Anspruch auf Schadensersatz. Die geplanten Sicherheitsmaßnahmen
+(Login, CSRF, Header, Container-Härtung, Verschlüsselung, Scans, Pen-Test)
+listet [`docs/SICHERHEIT.md`](docs/SICHERHEIT.md).

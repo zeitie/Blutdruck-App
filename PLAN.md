@@ -103,3 +103,12 @@ verirrte Werte in `anzahl`/`typ` ohne `medikament` blockieren einen Messwert nic
 
 - **Person per Import anlegen** (wahlweise gleich mit Datensätzen)
 - Erinnerungen/Rezept-Versand (`reminders`-Tabelle existiert bereits, ohne Logik)
+
+## Sicherheit (geplant)
+
+Die App ist ein Proof of Concept ohne Login, ohne Härtung und ohne Penetrationstest.
+Die geplanten Sicherheitsmaßnahmen sind priorisiert (P1–P3) in
+[`docs/SICHERHEIT.md`](docs/SICHERHEIT.md) festgehalten: Login + Sessions, CSRF,
+Sicherheits-Header, vertrauenswürdiges TLS-Zertifikat, Container-Härtung,
+Verschlüsselung der Datenablage, verschlüsselte Backups, Rate-Limiting,
+Audit-Log, Dependency-Scanning und externer Security-Review.

@@ -26,6 +26,12 @@ COLOR_DIA = (25, 78, 176)
 COLOR_PULS = (30, 122, 69)
 COLOR_GRID = (232, 234, 238)
 
+# PoC-Hinweis - steht auf jeder Seite in der Fusszeile
+POC_HINWEIS = (
+    "Proof of Concept - keine Sicherheitsmassnahmen, kein Penetrationstest - "
+    "Nutzung auf eigene Gefahr"
+)
+
 CONFLICT_LABELS = {"conflict": "Konflikt", "duplicate": "doppelt"}
 CONFLICT_FILLS = {"conflict": (255, 244, 222), "duplicate": (243, 244, 246)}
 
@@ -85,6 +91,11 @@ class ReportPDF(FPDF):
     """A4-Hochformat mit Fusszeile und Seitenzahl."""
 
     def footer(self):
+        # PoC-Hinweis auf jeder Seite: keine Sicherheitsmassnahmen, kein Pen-Test
+        self.set_y(-18)
+        self.set_font("Helvetica", "I", 7)
+        self.set_text_color(*COLOR_MUTED)
+        self.cell(0, 4, _txt(POC_HINWEIS), align="C")
         self.set_y(-14)
         self.set_font("Helvetica", "I", 8)
         self.set_text_color(*COLOR_MUTED)

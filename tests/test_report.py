@@ -259,3 +259,12 @@ def test_pdf_markiert_konflikte(client, person):
         client.get(f"/api/persons/{person['id']}/report.pdf?parts=values").get_data()
     )
     assert text.count("Konflikt") >= 2
+
+
+def test_pdf_fusszeile_enthaelt_poc_hinweis(client, messungen):
+    """Der PoC-Hinweis steht auf jeder PDF-Seite in der Fusszeile."""
+    pdf = client.get(f"/api/persons/{messungen}/report.pdf")
+    assert pdf.status_code == 200
+    text = pdf_text(pdf.get_data())
+    assert "Proof of Concept" in text
+    assert "keine Sicherheitsmassnahmen" in text
