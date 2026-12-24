@@ -1,0 +1,71 @@
+# Beispiel: Blutdruck-App als Custom App in TrueNAS SCALE 25.04
+#
+# Einfügen unter: Apps -> Discover Apps -> Custom App -> "Install via YAML"
+# (Feld "Name": blutdruck-app, Feld "Custom Config": dieses YAML).
+#
+# Platzhalter in dieser Datei:
+#   TRUENAS       = Hostname des NAS (z. B. im SSH-Login USER@TRUENAS)
+#   TRUENAS.local = DNS-Name, unter dem die App im Browser aufgerufen wird
+#   USER          = Login-Name auf dem NAS
+#   NVME1         = Apps-Pool (durch den eigenen Pool-Namen ersetzen)
+#
+# Vor dem ersten Start anpassen:
+#   * image            -> eigenes Registry-/GHCR-Image und Tag
+#   * BLUTDRUCK_CERT_CN-> Hostname oder IP, unter der die App im Browser aufgerufen wird
+#   * volumes          -> vorhandene Host-Pfade (Datasets) auf dem eigenen System
+#
+# Pfade in dieser Datei entsprechen dem NAS "TRUENAS" (Apps-Pool NVME1).
+
+services:
+  blutdruck-app:
+    image: ghcr.io/zeitie/blutdruck-app:1.0.0
+    container_name: blutdruck-app
+
+    # Immer neu starten, außer der Dienst wurde bewusst gestoppt
+    restart: unless-stopped
+
+    # Optional: bei jedem Start pruefen, ob es ein neueres Image gibt
+    # pull_policy: always
+
+    environment:
+      TZ: Europe/Berlin
+      # SQLite-Datei: MUSS auf einem lokalen ZFS-Dataset liegen (nie auf SMB/NFS!)
+      BLUTDRUCK_DB_PATH: /app/data/blutdruck.db
+      # Verzeichnis fuer das selbstsignierte TLS-Zertifikat
+      BLUTDRUCK_CERT_DIR: /app/certs
+      # Name im Zertifikat (muss dem Aufruf im Browser entsprechen)
+      BLUTDRUCK_CERT_CN: TRUENAS.local
+      # Gueltigkeit des selbstsignierten Zertifikats in Tagen
+      BLUTDRUCK_CERT_DAYS: "825"
+      # 2 Worker x 4 Threads reichen fuer eine Familie / ein Geraet
+      GUNICORN_WORKERS: "2"
+      GUNICORN_THREADS: "4"
+
+    # Host 8443 -> Container 443 (443 ist auf TrueNAS von der WebGUI belegt)
+    ports:
+      - "8443:443"
+
+    # Persistente Daten: Host-Pfad (Dataset) links, Container-Pfad rechts
+    volumes:
+      - /mnt/NVME1/Apps/blutdruck-app/data:/app/data
+      - /mnt/NVME1/Apps/blutdruck-app/certs:/app/certs
+
+    # Optional: harte Ressourcen-Grenzen (Docker Compose v2 wertet das aus)
+    deploy:
+      resources:
+        limits:
+          cpus: "1.0"
+          memory: 512M
+
+    # Optional: eigenes Zertifikat statt Selbstsignierung.
+    # Dateien vorher als cert.pem/key.pem in das certs-Dataset legen,
+    # dann wird beim Start kein Zertifikat erzeugt.
+    #
+    # Optional: Healthcheck explizit setzen (das Image bringt bereits einen mit;
+    # im YAML-Weg wird der HEALTHCHECK des Images verwendet, solange hier keiner steht).
+    # healthcheck:
+    #   test: ["CMD", "python", "-c", "import ssl,urllib.request; ctx=ssl.create_default_context(); ctx.check_hostname=False; ctx.verify_mode=ssl.CERT_NONE; urllib.request.urlopen('https://127.0.0.1/health', context=ctx, timeout=4)"]
+    #   interval: 30s
+    #   timeout: 5s
+    #   retries: 3
+    #   start_period: 20s

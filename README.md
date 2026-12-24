@@ -26,6 +26,22 @@ Beim ersten Start wird das Zertifikat generiert; der SHA-256-Fingerprint steht
 in den Logs (`docker compose logs blutdruck-app`). Die Browser-Zertifikatsausnahme
 muss einmalig bestätigt werden.
 
+### Betrieb auf TrueNAS SCALE 25.04
+
+Für den Betrieb als **Custom App** auf TrueNAS SCALE 25.04 (Fangtooth) gibt es eine
+eigene Anleitung mit Beispiel-Konfiguration:
+
+- Anleitung: [`docs/TRUENAS-25.04.md`](docs/TRUENAS-25.04.md)
+  (Voraussetzungen, Image-Bereitstellung über GHCR, Datasets, Installation per
+  YAML **und** per Assistent, Portal/Zertifikat, Updates, Backup, Fehlersuche)
+- Beispiel-YAML: [`deploy/truenas/blutdruck-app.yaml`](deploy/truenas/blutdruck-app.yaml)
+- Registry-Push: [`.github/workflows/image.yml`](.github/workflows/image.yml)
+  (Tag `v1.0.0` pusht `ghcr.io/<owner>/blutdruck-app:1.0.0`)
+
+Wichtig dabei: SQLite-Datei immer auf einem **lokalen ZFS-Dataset** (nie auf
+SMB/NFS) und einen freien Host-Port verwenden – 443 ist auf TrueNAS von der
+WebGUI belegt (Beispiel nutzt 8443).
+
 ## Web-Oberfläche
 
 `GET /` liefert die Bedienoberfläche (Vanilla-JS, keine externen CDN-Ressourcen –
