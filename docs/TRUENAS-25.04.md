@@ -304,7 +304,38 @@ Der Container meldet `healthy`, sobald `/health` über TLS antwortet
 3. Daten bleiben erhalten, weil sie in den Datasets liegen.
 
 Das Feld *Version* im Assistenten ist nur ein Anzeige-Wert und nach der
-Installation nicht mehr editierbar – für Updates zählt der Image-Tag.
+Installation nicht mehr editierbar – für Updates zählt der Image-Tag. Ein
+Versuch, `version` per API mitzuschicken, endet mit
+`[EINVAL] update.version: Extra inputs are not permitted`; die Oberfläche zeigt
+deshalb weiter das Installationslabel (z. B. `1.0.0_custom`), obwohl der
+Container bereits mit `1.0.1` läuft (`docker ps` prüfen).
+
+#### Update per API (statt WebGUI)
+
+Custom-YAML-Apps verlangen bei `app.update` das Feld `custom_compose_config`
+(ein Aufruf nur mit `values` wird mit
+`[EINVAL] app_update.custom_compose_config: This field is required` abgewiesen):
+
+```bash
+# auf dem NAS als root (midclt)
+python3 - <<'PY'
+import json, subprocess
+
+cfg = json.loads(subprocess.check_output(["midclt", "call", "app.config", "blutdruck-app"]))
+svc = cfg["services"]["blutdruck-app"]
+svc["image"] = "ghcr.io/zeitie/blutdruck-app:1.0.1"      # neuen Tag eintragen
+subprocess.run(["midclt", "call", "app.update", "blutdruck-app",
+                json.dumps({"custom_compose_config": cfg})], check=True)
+PY
+
+# Job beobachten und Ergebnis pruefen
+midclt call core.get_jobs '[["id","=",1106518]]' | jq -r '.[0].state'
+docker ps --filter name=blutdruck --format '{{.Image}} | {{.Status}}'
+curl -sk https://127.0.0.1:8443/health
+```
+
+Vor dem Update einen Snapshot auslösen (`midclt call pool.snapshottask.run <id>`),
+damit ein Restore-Punkt mit dem alten Stand existiert.
 
 ### Backup
 
