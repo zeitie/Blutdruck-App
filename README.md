@@ -4,6 +4,26 @@ Browser-App im Linux-Docker-Container, nur im Intranet (keine eingehende
 Internetverbindung), SQLite-Datenbank, Webserver mit automatisch generiertem
 Self-Signed-SSL-Zertifikat.
 
+> [!WARNING]
+> **Proof of Concept (PoC) – kein produktionsreifes Medizinprodukt.**
+>
+> Diese App ist ein Prototyp, mit dem das Konzept erprobt wird. Sie enthält
+> **keine Sicherheitsmaßnahmen**: keinen Login, keine Benutzer- oder
+> Rechteverwaltung, keine Verschlüsselung der Datenbank, kein Rate-Limiting und
+> keine Härtung des Webservers. Ein **Penetrationstest der Web-Oberfläche hat
+> nicht stattgefunden**. Die SQLite-Datei enthält Gesundheitsdaten im Klartext.
+>
+> Die Nutzung erfolgt **auf eigene Gefahr** und **ohne Anspruch auf
+> Schadensersatz**. Es wird keine Gewähr für Funktion, Richtigkeit der
+> Auswertungen, Verfügbarkeit oder Sicherheit der gespeicherten Daten
+> übernommen; eine Haftung für Schäden – insbesondere Datenverlust,
+> Fehlbedienung oder Konsequenzen aus angezeigten Werten – ist ausgeschlossen,
+> soweit gesetzlich zulässig. Die angezeigten Werte ersetzen **keine ärztliche
+> Beratung**.
+>
+> Nur in einem vertrauenswürdigen Netzsegment betreiben, **niemals ins Internet
+> stellen** (siehe [`docs/TRUENAS-25.04.md`](docs/TRUENAS-25.04.md), Abschnitt 10).
+
 ## Phase 1: Grundgerüst
 
 - Flask-App mit SQLite-Schema (`app/schema.sql`)
@@ -233,3 +253,8 @@ python -m pytest
 
 MIT – siehe [`LICENSE`](LICENSE) (englisch, rechtlich verbindlich) und
 [`LICENSE.de`](LICENSE.de) (deutsche Übersetzung zur Information).
+
+Die Software wird im Sinne der MIT-Lizenz „AS IS“ ohne Gewährleistung
+bereitgestellt. Ergänzend gilt der **PoC-Hinweis am Anfang dieses Dokuments**:
+keine Sicherheitsmaßnahmen, kein Penetrationstest, Nutzung auf eigene Gefahr
+und ohne Anspruch auf Schadensersatz.

@@ -369,6 +369,10 @@ Logs: **Apps → Blutdruck-App → Logs** oder `midclt call app.logs blutdruck-a
 
 ## 10. Sicherheit / Netz
 
+> Die App ist ein **Proof of Concept**: kein Login, keine Härtung, kein
+> Penetrationstest. Nutzung auf eigene Gefahr und ohne Anspruch auf
+> Schadensersatz — siehe PoC-Hinweis in der [`README`](../README.md).
+
 - Die App ist für **Intranet-Betrieb** gedacht: keine Anmeldung, keine
   Benutzerverwaltung. Also **kein Portforwarding** im Router auf 8443 und keine
   Reverse-Proxy-Veröffentlichung ins Internet.
